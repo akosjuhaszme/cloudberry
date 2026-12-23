@@ -1,0 +1,4 @@
+build/
+app/build/
+app/3rdparty/
+app/assets/licenses/mbedtls-LICENSE.txt

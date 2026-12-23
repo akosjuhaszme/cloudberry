@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT
+// Blocking MEGA API calls (run them on a worker thread). JSON over
+// https://g.api.mega.co.nz/cs through the bundled Mbed TLS client.
+#ifndef MEGAAPI_H
+#define MEGAAPI_H
+
+#include <QAtomicInt>
+#include <QByteArray>
+#include <QList>
+#include <QString>
+#include <QVariant>
+
+struct MegaSession {
+    QString sid;          // session id for ?sid=
+    QByteArray masterKey; // 16 bytes
+    QString userHandle;   // owner handle in node keys
+};
+
+struct MegaNode {
+    QString handle;
+    QString parent;
+    int type;             // 0 file, 1 folder, 2 Cloud Drive, 3 Inbox, 4 Rubbish bin
+    QString name;
+    qint64 size;
+    qint64 timestamp;
+    QByteArray aesKey;    // 16 bytes (empty if the key could not be decrypted)
+    QByteArray iv;        // 8 bytes, files only
+    MegaNode() : type(0), size(0), timestamp(0) {}
+};
+
+// Turns a MEGA error code into a sentence.
+QString megaErrorText(int code);
+
+// Logs in with e-mail and password. Returns "" or an error text.
+QString megaLogin(const QString &email, const QString &password, MegaSession *session);
+// Fetches the whole node tree of the account. Returns "" or an error text.
+QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes);
+// Downloads and decrypts one file into path (written to path + ".part" first).
+// progress receives the bytes done; set cancel to non-zero to stop.
+QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
+                     QAtomicInt *progress, QAtomicInt *cancel);
+
+#endif

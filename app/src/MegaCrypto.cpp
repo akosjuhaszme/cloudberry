@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: MIT
+#include "MegaCrypto.h"
+
+#include <mbedtls/bignum.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pkcs5.h>
+#include <string.h>
+
+static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+std::string b64urlDecode(const std::string &in)
+{
+    std::string out;
+    unsigned int acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < in.size(); ++i) {
+        char c = in[i];
+        int v;
+        if (c >= 'A' && c <= 'Z') v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '-' || c == '+') v = 62;
+        else if (c == '_' || c == '/') v = 63;
+        else continue; // '=' padding, whitespace
+        acc = (acc << 6) | unsigned(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += char((acc >> bits) & 0xff);
+        }
+    }
+    return out;
+}
+
+std::string b64urlEncode(const std::string &in)
+{
+    std::string out;
+    unsigned int acc = 0;
+    int bits = 0;
+    for (size_t i = 0; i < in.size(); ++i) {
+        acc = (acc << 8) | (unsigned char)in[i];
+        bits += 8;
+        while (bits >= 6) {
+            bits -= 6;
+            out += kB64[(acc >> bits) & 0x3f];
+        }
+    }
+    if (bits > 0)
+        out += kB64[(acc << (6 - bits)) & 0x3f];
+    return out;
+}
+
+static std::string aesEcb(const std::string &key, const std::string &data, bool enc)
+{
+    std::string out(data.size(), '\0');
+    if (key.size() != 16 || data.size() % 16)
+        return std::string();
+    mbedtls_aes_context aes;
+    mbedtls_aes_init(&aes);
+    if (enc)
+        mbedtls_aes_setkey_enc(&aes, (const unsigned char *)key.data(), 128);
+    else
+        mbedtls_aes_setkey_dec(&aes, (const unsigned char *)key.data(), 128);
+    for (size_t i = 0; i < data.size(); i += 16)
+        mbedtls_aes_crypt_ecb(&aes, enc ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT,
+                              (const unsigned char *)data.data() + i, (unsigned char *)&out[i]);
+    mbedtls_aes_free(&aes);
+    return out;
+}
+
+std::string aesEcbEncrypt(const std::string &key, const std::string &data) { return aesEcb(key, data, true); }
+std::string aesEcbDecrypt(const std::string &key, const std::string &data) { return aesEcb(key, data, false); }
+
+std::string aesCbcDecryptZeroIv(const std::string &key, const std::string &data)
+{
+    if (key.size() != 16 || data.empty() || data.size() % 16)
+        return std::string();
+    std::string out(data.size(), '\0');
+    unsigned char iv[16];
+    memset(iv, 0, sizeof iv);
+    mbedtls_aes_context aes;
+    mbedtls_aes_init(&aes);
+    mbedtls_aes_setkey_dec(&aes, (const unsigned char *)key.data(), 128);
+    mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT, data.size(), iv,
+                          (const unsigned char *)data.data(), (unsigned char *)&out[0]);
+    mbedtls_aes_free(&aes);
+    return out;
+}
+
+std::string megaPrepareKeyV1(const std::string &passwordUtf8)
+{
+    static const unsigned char init[16] = { 0x93, 0xC4, 0x67, 0xE3, 0x7D, 0xB0, 0xC7, 0xA4,
+                                            0xD1, 0xBE, 0x3F, 0x81, 0x01, 0x52, 0xCB, 0x56 };
+    std::string pw = passwordUtf8;
+    while (pw.size() % 16)
+        pw += '\0';
+    if (pw.empty())
+        pw.assign(16, '\0');
+    const size_t chunks = pw.size() / 16;
+    mbedtls_aes_context *aes = new mbedtls_aes_context[chunks];
+    for (size_t c = 0; c < chunks; ++c) {
+        mbedtls_aes_init(&aes[c]);
+        mbedtls_aes_setkey_enc(&aes[c], (const unsigned char *)pw.data() + c * 16, 128);
+    }
+    unsigned char k[16];
+    memcpy(k, init, 16);
+    for (int r = 0; r < 0x10000; ++r)
+        for (size_t c = 0; c < chunks; ++c)
+            mbedtls_aes_crypt_ecb(&aes[c], MBEDTLS_AES_ENCRYPT, k, k);
+    for (size_t c = 0; c < chunks; ++c)
+        mbedtls_aes_free(&aes[c]);
+    delete[] aes;
+    return std::string((const char *)k, 16);
+}
+
+std::string megaUserHashV1(const std::string &emailLower, const std::string &passwordKey)
+{
+    unsigned char h[16];
+    memset(h, 0, sizeof h);
+    std::string s = emailLower;
+    while (s.size() % 4)
+        s += '\0';
+    for (size_t w = 0; w < s.size() / 4; ++w)
+        for (int b = 0; b < 4; ++b)
+            h[(w % 4) * 4 + b] ^= (unsigned char)s[w * 4 + b];
+    mbedtls_aes_context aes;
+    mbedtls_aes_init(&aes);
+    mbedtls_aes_setkey_enc(&aes, (const unsigned char *)passwordKey.data(), 128);
+    for (int r = 0; r < 0x4000; ++r)
+        mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, h, h);
+    mbedtls_aes_free(&aes);
+    std::string out((const char *)h, 4);
+    out.append((const char *)h + 8, 4);
+    return b64urlEncode(out);
+}
+
+std::string megaDeriveV2(const std::string &passwordUtf8, const std::string &salt)
+{
+    unsigned char out[32];
+    const int ret = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA512,
+                                                  (const unsigned char *)passwordUtf8.data(), passwordUtf8.size(),
+                                                  (const unsigned char *)salt.data(), salt.size(),
+                                                  100000, sizeof out, out);
+    if (ret != 0)
+        return std::string();
+    return std::string((const char *)out, sizeof out);
+}
+
+// Reads one MPI (2-byte big-endian bit count + bytes) at *pos.
+static bool readMpi(const std::string &buf, size_t *pos, mbedtls_mpi *x)
+{
+    if (*pos + 2 > buf.size())
+        return false;
+    const size_t bitsLen = ((unsigned char)buf[*pos] << 8) | (unsigned char)buf[*pos + 1];
+    const size_t len = (bitsLen + 7) / 8;
+    *pos += 2;
+    if (*pos + len > buf.size())
+        return false;
+    if (mbedtls_mpi_read_binary(x, (const unsigned char *)buf.data() + *pos, len) != 0)
+        return false;
+    *pos += len;
+    return true;
+}
+
+bool megaDecryptSid(const std::string &privkPlain, const std::string &csidB64, std::string *sidB64)
+{
+    mbedtls_mpi p, q, d, u, n, c, m;
+    mbedtls_mpi_init(&p); mbedtls_mpi_init(&q); mbedtls_mpi_init(&d); mbedtls_mpi_init(&u);
+    mbedtls_mpi_init(&n); mbedtls_mpi_init(&c); mbedtls_mpi_init(&m);
+    bool ok = false;
+    size_t pos = 0;
+    const std::string csid = b64urlDecode(csidB64);
+    size_t cpos = 0;
+    do {
+        if (!readMpi(privkPlain, &pos, &p) || !readMpi(privkPlain, &pos, &q)
+            || !readMpi(privkPlain, &pos, &d) || !readMpi(privkPlain, &pos, &u))
+            break;
+        if (!readMpi(csid, &cpos, &c))
+            break;
+        if (mbedtls_mpi_mul_mpi(&n, &p, &q) != 0)
+            break;
+        if (mbedtls_mpi_exp_mod(&m, &c, &d, &n, 0) != 0)
+            break;
+        const size_t len = mbedtls_mpi_size(&m);
+        std::string bytes(len, '\0');
+        if (len == 0 || mbedtls_mpi_write_binary(&m, (unsigned char *)&bytes[0], len) != 0)
+            break;
+        if (bytes.size() < 43)
+            break;
+        *sidB64 = b64urlEncode(bytes.substr(0, 43));
+        ok = true;
+    } while (0);
+    mbedtls_mpi_free(&p); mbedtls_mpi_free(&q); mbedtls_mpi_free(&d); mbedtls_mpi_free(&u);
+    mbedtls_mpi_free(&n); mbedtls_mpi_free(&c); mbedtls_mpi_free(&m);
+    return ok;
+}
+
+bool megaNodeKey(const std::string &encKey, const std::string &masterKey, bool isFile,
+                 std::string *aesKey, std::string *iv8)
+{
+    if (encKey.size() != (isFile ? 32u : 16u))
+        return false;
+    const std::string k = aesEcbDecrypt(masterKey, encKey);
+    if (k.empty())
+        return false;
+    if (!isFile) {
+        *aesKey = k;
+        iv8->clear();
+        return true;
+    }
+    std::string a(16, '\0');
+    for (int i = 0; i < 16; ++i)
+        a[i] = char(k[i] ^ k[16 + i]);
+    *aesKey = a;
+    *iv8 = k.substr(16, 8);
+    return true;
+}
+
+std::string megaDecryptAttr(const std::string &attrB64, const std::string &aesKey)
+{
+    std::string plain = aesCbcDecryptZeroIv(aesKey, b64urlDecode(attrB64));
+    if (plain.compare(0, 5, "MEGA{") != 0)
+        return std::string();
+    size_t end = plain.size();
+    while (end > 0 && plain[end - 1] == '\0')
+        --end;
+    return plain.substr(4, end - 4);
+}
+
+MegaCtr::MegaCtr(const std::string &aesKey, const std::string &iv8)
+    : m_off(0)
+{
+    mbedtls_aes_init(&m_aes);
+    mbedtls_aes_setkey_enc(&m_aes, (const unsigned char *)aesKey.data(), 128);
+    memset(m_nonce, 0, sizeof m_nonce);
+    memcpy(m_nonce, iv8.data(), iv8.size() < 8 ? iv8.size() : 8);
+    memset(m_stream, 0, sizeof m_stream);
+}
+
+MegaCtr::~MegaCtr()
+{
+    mbedtls_aes_free(&m_aes);
+}
+
+void MegaCtr::process(const char *in, size_t len, char *out)
+{
+    mbedtls_aes_crypt_ctr(&m_aes, len, &m_off, m_nonce, m_stream,
+                          (const unsigned char *)in, (unsigned char *)out);
+}

@@ -1,0 +1,219 @@
+# Aider + free Gemini (with free Mistral/OpenRouter/Groq/BazaarLink fallbacks) works on an issue unattended and opens/updates a draft PR.
+# Trigger: the repo owner adds the "gemini" label to an issue. To retry, remove
+# and re-add the label: the branch gemini/issue-N is rebuilt from scratch and the
+# existing draft PR is updated. Notes for a retry go into the issue text.
+# To test one provider on its own, also put a label ai:gemini, ai:mistral,
+# ai:openrouter, ai:groq or ai:bazaarlink on the issue (before the gemini label):
+# that provider's model is then the only one used (no fallbacks), and the run
+# stops with an error if it does not answer.
+# Every edit is checked with .github/scripts/ai-check.sh (lint + host tests +
+# BB10 .bar build); failures are fed back to the model automatically.
+# Setup and background: https://github.com/akosjuhaszme/aider-gemini-free-tier-fix
+name: aider-gemini
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: aider-gemini-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  # Free AI day gate: outside this project's day the issue is queued (ai-queued) instead.
+  # Schedule: https://github.com/akosjuhaszme/claude-usage-guardrail/blob/master/free-ai/schedule.yml
+  gate:
+    if: github.event.label.name == 'gemini' && github.event.sender.login == github.repository_owner
+    permissions:
+      issues: write
+    uses: akosjuhaszme/claude-usage-guardrail/.github/workflows/ai-gate.yml@master
+    with:
+      project: bb-passport
+  aider:
+    needs: gate
+    # only the owner: the issue text becomes the prompt of an agent that can push
+    if: needs.gate.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      BRANCH: gemini/issue-${{ github.event.issue.number }}
+      BASE: ${{ github.event.repository.default_branch }}
+      GH_TOKEN: ${{ github.token }}
+      AI_CHECK_IMAGE: bb10-check
+      TOOLCHAIN: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install aider
+        run: |
+          pip install --quiet aider-chat
+          # Aider 0.86: when a reply mentions a repo file that is not in the chat, aider adds
+          # the file and returns BEFORE applying the reply's edits (base_coder.send_message);
+          # with --yes-always the edits are then lost. This shim still adds mentioned files but
+          # lets the edits apply. Mentions in our own task message work as before.
+          mkdir -p /tmp/aider-shim
+          cat > /tmp/aider-shim/aider <<'SHIM'
+          #!/usr/bin/env bash
+          exec python - "$@" <<'PY'
+          import sys
+          from aider.coders.base_coder import Coder
+          _orig = Coder.check_for_file_mentions
+          def _mentions(self, content):
+              _orig(self, content)
+              return None
+          Coder.check_for_file_mentions = _mentions
+          from aider.main import main
+          sys.exit(main())
+          PY
+          SHIM
+          chmod +x /tmp/aider-shim/aider
+          echo /tmp/aider-shim >> "$GITHUB_PATH"
+          # Never commit aider's own files (chat history, tag cache).
+          printf '.aider*\n' >> .git/info/exclude
+      - name: Prepare BB10 toolchain image for the build check
+        run: |
+          printf 'FROM %s\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qttools5-dev-tools >/dev/null\n' "$TOOLCHAIN" \
+            | docker build -q -t "$AI_CHECK_IMAGE" -
+      - name: Fetch launcher and fallback settings
+        run: |
+          base=https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main
+          curl -fsSL -o /tmp/gemini-common.sh "$base/scripts/gemini-common.sh"
+          curl -fsSL -o /tmp/aider-gemini.sh  "$base/scripts/aider-gemini.sh"
+          curl -fsSL -o /tmp/model-settings.yml "$base/config/.aider.model.settings.yml.example"
+          # Edit format per model: Flash-Lite models often mangle SEARCH/REPLACE blocks for
+          # new files (edits silently not applied), so they rewrite whole files instead.
+          for m in gemini-3-flash-preview gemini-3.7-flash gemini-3.8-flash; do
+            printf -- '- name: gemini/%s\n  edit_format: diff-fenced\n  use_repo_map: true\n' "$m"; done >> /tmp/model-settings.yml
+          for m in gemini-3.5-flash-lite gemini-3.1-flash-lite; do
+            printf -- '- name: gemini/%s\n  edit_format: whole\n  use_repo_map: true\n' "$m"; done >> /tmp/model-settings.yml
+      - name: Find free non-Gemini fallback models (Mistral, OpenRouter, Groq, BazaarLink)
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY }}
+        run: |
+          bash .github/scripts/ai-fallbacks.sh /tmp/fallbacks.txt
+          # Append them to litellm's fallback list (after the last Gemini model), so a
+          # request that gets 429/503 from every Gemini model is retried on these.
+          awk 'NR==FNR { fb = fb "      - " $0 "\n"; next }
+               { print } /^      - gemini\/gemini-3\.1-flash-lite$/ && !done { printf "%s", fb; done = 1 }' \
+            /tmp/fallbacks.txt /tmp/model-settings.yml > /tmp/ms.yml && mv /tmp/ms.yml /tmp/model-settings.yml
+          # Unknown models default to the "whole" edit format, which cannot rewrite big files
+          # like main.qml within the output limit (openberry-maps #111): use search/replace blocks instead.
+          while IFS= read -r m; do
+            printf -- '- name: %s\n  edit_format: diff-fenced\n  use_repo_map: true\n' "$m"
+          done < /tmp/fallbacks.txt >> /tmp/model-settings.yml
+          sed -n '1,/^- name: gemini/p' /tmp/model-settings.yml | grep -E '^\s+- ' || true
+      - name: Run aider on the issue (with automatic build check)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # BazaarLink is OpenAI-compatible: litellm's openai/<model> goes there
+          OPENAI_API_KEY: ${{ secrets.BAZAARLINK_API_KEY }}
+          OPENAI_API_BASE: https://api.bazaarlink.ai/v1
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ' ') }}
+          GEMINI_MODELS: gemini-3-flash-preview gemini-3.7-flash gemini-3.5-flash-lite
+        run: |
+          git config user.name  "aider-gemini[bot]"
+          git config user.email "aider-gemini@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          {
+            printf 'Implement GitHub issue #%s: %s\n\n%s\n\n' "$ISSUE_NUMBER" "$ISSUE_TITLE" "$ISSUE_BODY"
+            printf 'Rules: follow .github/AI_CONVENTIONS.md and .github/copilot-instructions.md exactly.\n'
+            printf 'Keep the change small and focused on this issue. The build check runs after every edit; fix every error it reports.\n'
+          } > /tmp/task.md
+          force=$(tr ' ' '\n' <<< "$ISSUE_LABELS" | sed -n 's/^ai://p' | head -n 1)
+          weak=gemini/gemini-3.1-flash-lite
+          common=(--yes-always --no-gitignore --no-auto-lint --map-tokens 1024 --no-stream --timeout 90
+                  --no-detect-urls
+                  --llm-history-file /tmp/llm-history.txt
+                  --model-settings-file /tmp/model-settings.yml
+                  --read .github/AI_CONVENTIONS.md --read .github/copilot-instructions.md
+                  --test-cmd "bash .github/scripts/ai-check.sh" --auto-test)
+          # Pick the main model once: the first Gemini model that answers, otherwise the
+          # first free fallback model (when Google is overloaded or the quota is gone).
+          bash /tmp/aider-gemini.sh --dry-run > /tmp/pick.txt 2>&1 || true
+          cat /tmp/pick.txt
+          main=$(sed -n 's/^Picked model: //p' /tmp/pick.txt)
+          if [ -n "$force" ]; then
+            # Provider test: only this provider's model, no litellm fallbacks.
+            case "$force" in
+              gemini) ;;
+              mistral) main=$(grep -m1 '^mistral/' /tmp/fallbacks.txt || true) ;;
+              openrouter) main=$(grep -m1 '^openrouter/' /tmp/fallbacks.txt || true) ;;
+              groq) main=$(grep -m1 '^groq/' /tmp/fallbacks.txt || true) ;;
+              bazaarlink) main=$(grep -m1 '^openai/' /tmp/fallbacks.txt || true) ;;
+              *) main="" ;;
+            esac
+            if [ -z "$main" ]; then echo "::error::Provider ai:$force has no model that answers."; exit 1; fi
+            awk '/^    fallbacks:/ { skip = 1; next } skip && /^      - / { next } { skip = 0; print }' \
+              /tmp/model-settings.yml > /tmp/ms.yml && mv /tmp/ms.yml /tmp/model-settings.yml
+            weak="$main"
+          fi
+          [ -n "$main" ] || main=$(head -n 1 /tmp/fallbacks.txt)
+          if [ -z "$main" ]; then echo "::error::No Gemini or fallback model answered."; exit 0; fi
+          echo "Main model: $main (forced provider: ${force:-none})"
+          echo "$main" > /tmp/main-model.txt
+          common+=(--weak-model "$weak")
+          # Put every existing repo file the issue names into the chat up front: otherwise
+          # models often just answer "please add <file> to the chat" and edit nothing.
+          files=()
+          while IFS= read -r f; do
+            if [ -f "$f" ]; then files+=(--file "$f"); fi
+          done < <(grep -oE '[A-Za-z0-9_./-]+\.(cpp|hpp|h|qml|ts|txt|md|yml|json|xml|py|sh)' <<< "$ISSUE_BODY" | sed 's#^\./##' | sort -u | head -n 12)
+          echo "Files in chat: ${files[*]:-none}"
+          aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/task.md || true
+          # One more round if the check still fails after aider's own retries.
+          if ! bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then
+            { printf 'The build check still fails. Fix these errors (output of bash .github/scripts/ai-check.sh):\n\n'
+              cat /tmp/check.txt; } > /tmp/fix.md
+            aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/fix.md || true
+          fi
+          # Safety net: commit edits aider wrote but did not commit itself.
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A && git commit -q -m "aider: edits for #$ISSUE_NUMBER (committed by workflow)"
+          fi
+      - name: Final check, push and open or update the draft PR
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          if [ "$(git rev-list --count "origin/$BASE..HEAD")" = "0" ]; then
+            echo "Aider made no changes."
+            echo "::group::Raw model replies (last 200 lines)"; tail -n 200 /tmp/llm-history.txt || true; echo "::endgroup::"
+            pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+            if [ -n "$pr" ]; then
+              gh pr edit "$pr" --title "[no changes in last run] ${ISSUE_TITLE} (Gemini draft)" \
+                --body "The last Aider + Gemini run for #$ISSUE_NUMBER produced no commits (edits did not apply). This branch still holds an older draft. [Run log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Consider splitting the issue into smaller steps."
+            fi
+            exit 0
+          fi
+          if bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then status="passed"; prefix=""
+          else status="FAILED"; prefix="[check failing] "; fi
+          cat /tmp/check.txt
+          git push --force -u origin "$BRANCH"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          { printf 'Draft by Aider + Gemini for #%s. Needs human review and a device test before merging.\n\n' "$ISSUE_NUMBER"
+            printf 'Main model: `%s`\n\n' "$(cat /tmp/main-model.txt 2>/dev/null || echo unknown)"
+            printf 'Build check (lint, host tests, BB10 .bar): **%s** ([run log](%s))\n\n' "$status" "$run"
+            printf '<details><summary>Check output</summary>\n\n```\n'; tail -n 60 /tmp/check.txt; printf '```\n</details>\n'; } > /tmp/body.md
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "${prefix}${ISSUE_TITLE} (Gemini draft)" --body-file /tmp/body.md
+          else
+            gh pr create --draft --base "$BASE" --head "$BRANCH" \
+              --title "${prefix}${ISSUE_TITLE} (Gemini draft)" --body-file /tmp/body.md
+          fi
+          # PRs and pushes made with GITHUB_TOKEN don't trigger other workflows; start the build explicitly.
+          gh workflow run ci.yml --ref "$BRANCH" || echo "Could not start ci.yml"
