@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 import bb.cascades 1.4
 
+NavigationPane {
+    id: nav
+
 Page {
     id: page
     titleBar: TitleBar {
@@ -131,4 +134,5 @@ Page {
         _mega.folderChanged.connect(page.fillList);
         page.fillList();
     }
+}
 }
