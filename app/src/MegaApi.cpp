@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: MIT
+#include "MegaApi.h"
+#include "MegaCrypto.h"
+#include "TlsHttp.h"
+
+#include <QFile>
+#include <QStringList>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+#include <bb/data/JsonDataAccess>
+#include <time.h>
+#include <unistd.h>
+
+static const char *kApiHost = "g.api.mega.co.nz";
+static const char *kCaFile = "app/native/assets/cacert.pem";
+static QAtomicInt g_seq(int(time(0) % 100000) * 1000);
+
+static std::string toStd(const QByteArray &b) { return std::string(b.constData(), b.size()); }
+static QByteArray toQ(const std::string &s) { return QByteArray(s.data(), int(s.size())); }
+
+QString megaErrorText(int code)
+{
+    switch (code) {
+    case -2: return QObject::tr("MEGA refused the request (bad arguments).");
+    case -3: return QObject::tr("MEGA is busy, try again.");
+    case -4: return QObject::tr("Too many requests, wait a little.");
+    case -9: return QObject::tr("Wrong e-mail or password.");
+    case -11: return QObject::tr("Access denied.");
+    case -15: return QObject::tr("The session expired, sign in again.");
+    case -16: return QObject::tr("The account is blocked.");
+    case -17: return QObject::tr("Over quota.");
+    case -18: return QObject::tr("MEGA is temporarily unavailable.");
+    case -26: return QObject::tr("This account uses two-factor authentication, which CloudBerry does not support yet.");
+    default: return QObject::tr("MEGA error %1.").arg(code);
+    }
+}
+
+// One command; returns the command's answer, or an int error code in *err.
+static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QString *netError)
+{
+    *err = 0;
+    QVariantList arr;
+    arr << cmd;
+    QByteArray body;
+    bb::data::JsonDataAccess jda;
+    jda.saveToBuffer(QVariant(arr), &body);
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        QString path = QString("/cs?id=%1").arg(g_seq.fetchAndAddOrdered(1));
+        if (!sid.isEmpty())
+            path += "&sid=" + sid;
+        std::vector<std::string> headers;
+        headers.push_back("Content-Type: application/json");
+        headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
+        const TlsHttpResult r = tlsHttpRequest("POST", kApiHost, std::string(), toStd(path.toLatin1()),
+                                               headers, toStd(body), kCaFile, std::string(),
+                                               std::string(), std::string(), 60000);
+        if (!r.error.empty() || r.status != 200) {
+            *netError = QString::fromUtf8(r.error.c_str());
+            if (netError->isEmpty())
+                *netError = QObject::tr("HTTP %1").arg(r.status);
+            if (r.status == 500 || r.status == 503) {
+                sleep(1 << attempt);
+                continue;
+            }
+            return QVariant();
+        }
+        const QVariant answer = jda.loadFromBuffer(toQ(r.body));
+        if (jda.hasError()) {
+            *netError = QObject::tr("unreadable answer from MEGA");
+            return QVariant();
+        }
+        QVariant first = answer.type() == QVariant::List ? answer.toList().value(0) : answer;
+        bool isNum = false;
+        const int code = first.toInt(&isNum);
+        if (first.type() != QVariant::Map && first.type() != QVariant::List && isNum && code < 0) {
+            if (code == -3 || code == -4) { // EAGAIN / ERATELIMIT: back off and retry
+                sleep(1 << attempt);
+                continue;
+            }
+            *err = code;
+            return QVariant();
+        }
+        return first;
+    }
+    *netError = QObject::tr("MEGA did not answer after several tries.");
+    return QVariant();
+}
+
+QString megaLogin(const QString &email, const QString &password, MegaSession *session)
+{
+    const QString user = email.trimmed().toLower();
+    const std::string pw = toStd(password.toUtf8());
+    int err = 0;
+    QString net;
+    QVariantMap pre;
+    pre["a"] = "us0";
+    pre["user"] = user;
+    const QVariantMap pre0 = apiCall(pre, QString(), &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    std::string pwKey, uh;
+    if (pre0.value("v").toInt() == 2) {
+        const std::string derived = megaDeriveV2(pw, b64urlDecode(toStd(pre0.value("s").toString().toLatin1())));
+        if (derived.size() != 32)
+            return QObject::tr("Could not derive the password key.");
+        pwKey = derived.substr(0, 16);
+        uh = b64urlEncode(derived.substr(16, 16));
+    } else {
+        pwKey = megaPrepareKeyV1(pw);
+        uh = megaUserHashV1(toStd(user.toUtf8()), pwKey);
+    }
+    QVariantMap us;
+    us["a"] = "us";
+    us["user"] = user;
+    us["uh"] = QString::fromLatin1(uh.c_str());
+    const QVariantMap res = apiCall(us, QString(), &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const std::string master = aesEcbDecrypt(pwKey, b64urlDecode(toStd(res.value("k").toString().toLatin1())));
+    if (master.size() != 16)
+        return QObject::tr("Could not decrypt the master key.");
+    if (!res.contains("csid"))
+        return QObject::tr("MEGA sent no session (this login type is not supported yet).");
+    const std::string privk = aesEcbDecrypt(master, b64urlDecode(toStd(res.value("privk").toString().toLatin1())));
+    std::string sid;
+    if (!megaDecryptSid(privk, toStd(res.value("csid").toString().toLatin1()), &sid))
+        return QObject::tr("Could not decrypt the session (wrong password?).");
+    session->sid = QString::fromLatin1(sid.c_str());
+    session->masterKey = toQ(master);
+    session->userHandle = res.value("u").toString();
+    return QString();
+}
+
+QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes)
+{
+    int err = 0;
+    QString net;
+    QVariantMap f;
+    f["a"] = "f";
+    f["c"] = 1;
+    f["r"] = 1;
+    const QVariantMap res = apiCall(f, session.sid, &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const std::string master = toStd(session.masterKey);
+    const QVariantList list = res.value("f").toList();
+    nodes->clear();
+    for (int i = 0; i < list.size(); ++i) {
+        const QVariantMap m = list.at(i).toMap();
+        MegaNode n;
+        n.handle = m.value("h").toString();
+        n.parent = m.value("p").toString();
+        n.type = m.value("t").toInt();
+        n.size = m.value("s").toLongLong();
+        n.timestamp = m.value("ts").toLongLong();
+        if (n.type == 2) n.name = QObject::tr("Cloud Drive");
+        if (n.type == 3) n.name = QObject::tr("Inbox");
+        if (n.type == 4) n.name = QObject::tr("Rubbish bin");
+        if (n.type == 0 || n.type == 1) {
+            // "k" = "owner:key/owner2:key2"; use the key encrypted for this account.
+            const QStringList keys = m.value("k").toString().split('/');
+            for (int k = 0; k < keys.size(); ++k) {
+                const int colon = keys.at(k).indexOf(':');
+                if (colon < 0 || keys.at(k).left(colon) != session.userHandle)
+                    continue;
+                std::string aes, iv;
+                if (megaNodeKey(b64urlDecode(toStd(keys.at(k).mid(colon + 1).toLatin1())), master,
+                                n.type == 0, &aes, &iv)) {
+                    n.aesKey = toQ(aes);
+                    n.iv = toQ(iv);
+                }
+                break;
+            }
+            if (!n.aesKey.isEmpty()) {
+                const std::string json = megaDecryptAttr(toStd(m.value("a").toString().toLatin1()), toStd(n.aesKey));
+                bb::data::JsonDataAccess jda;
+                n.name = jda.loadFromBuffer(toQ(json)).toMap().value("n").toString();
+            }
+            if (n.name.isEmpty())
+                n.name = QObject::tr("(encrypted name)");
+        }
+        nodes->append(n);
+    }
+    return QString();
+}
+
+struct DownloadSink {
+    QFile *file;
+    MegaCtr *ctr;
+    QAtomicInt *progress;
+    QAtomicInt *cancel;
+    qint64 done;
+    bool writeError;
+    QByteArray out;
+};
+
+static bool downloadSink(const char *data, size_t len, void *ctx)
+{
+    DownloadSink *s = static_cast<DownloadSink *>(ctx);
+    if (*s->cancel != 0)
+        return false;
+    s->out.resize(int(len));
+    s->ctr->process(data, len, s->out.data());
+    if (s->file->write(s->out) != qint64(len)) {
+        s->writeError = true;
+        return false;
+    }
+    s->done += qint64(len);
+    *s->progress = int(qMin<qint64>(s->done / 1024, 0x7fffffff)); // KiB
+    return true;
+}
+
+QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
+                     QAtomicInt *progress, QAtomicInt *cancel)
+{
+    if (node.aesKey.size() != 16 || node.iv.size() != 8)
+        return QObject::tr("This file's key is not available.");
+    int err = 0;
+    QString net;
+    QVariantMap g;
+    g["a"] = "g";
+    g["g"] = 1;
+    g["n"] = node.handle;
+    g["ssl"] = 2; // https download URL
+    const QVariantMap res = apiCall(g, session.sid, &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const QUrl url(res.value("g").toString());
+    const qint64 size = res.value("s").toLongLong();
+    if (url.scheme() != "https" || url.host().isEmpty())
+        return QObject::tr("MEGA sent no download address.");
+    QByteArray host = url.host().toUtf8();
+    if (url.port() > 0)
+        host += ':' + QByteArray::number(url.port());
+    QByteArray reqPath = url.encodedPath();
+    if (reqPath.isEmpty())
+        reqPath = "/";
+    if (url.hasQuery())
+        reqPath += '?' + url.encodedQuery();
+
+    QFile file(path + ".part");
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return QObject::tr("Cannot write %1: %2").arg(file.fileName(), file.errorString());
+    MegaCtr ctr(toStd(node.aesKey), toStd(node.iv));
+    DownloadSink sink;
+    sink.file = &file;
+    sink.ctr = &ctr;
+    sink.progress = progress;
+    sink.cancel = cancel;
+    sink.done = 0;
+    sink.writeError = false;
+    std::vector<std::string> headers;
+    headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
+    const TlsHttpResult r = tlsHttpRequest("GET", toStd(host), std::string(), toStd(reqPath), headers,
+                                           std::string(), kCaFile, std::string(), std::string(),
+                                           std::string(), 60000, downloadSink, &sink);
+    file.close();
+    QString error;
+    if (*cancel != 0)
+        error = QObject::tr("Download cancelled.");
+    else if (sink.writeError)
+        error = QObject::tr("Writing the file failed (storage full?).");
+    else if (!r.error.empty())
+        error = QString::fromUtf8(r.error.c_str());
+    else if (r.status != 200)
+        error = QObject::tr("Download failed (HTTP %1).").arg(r.status);
+    else if (size > 0 && sink.done != size)
+        error = QObject::tr("Download incomplete (%1 of %2 bytes).").arg(sink.done).arg(size);
+    if (!error.isEmpty()) {
+        QFile::remove(path + ".part");
+        return error;
+    }
+    QFile::remove(path);
+    if (!QFile::rename(path + ".part", path))
+        return QObject::tr("Could not rename the downloaded file.");
+    return QString();
+}

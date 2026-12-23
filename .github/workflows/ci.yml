@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bar:
+    name: BB10 app .bar (Docker toolchain)
+    runs-on: ubuntu-24.04
+    # Community toolchain: Clang + BB10 SDK 10.3 + Qt 4.8.6/Cascades. Pinned by digest; bump deliberately.
+    container: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
+    steps:
+      - uses: actions/checkout@v4
+      - name: QML lint (Cascades / Qt 4.8)
+        run: bash .github/scripts/qml-lint.sh
+      - name: Fetch Mbed TLS (Apache-2.0, pinned; keep the tag in step with fetch-mbedtls.sh)
+        uses: actions/checkout@v4
+        with:
+          repository: Mbed-TLS/mbedtls
+          ref: v3.6.8
+          path: app/3rdparty/mbedtls
+          submodules: false
+          persist-credentials: false
+      - name: Bundle third-party license
+        run: bash .github/scripts/fetch-mbedtls.sh
+      - name: Build and package unsigned dev .bar
+        env:
+          BB10_CONFIGURATION: Device-CMake
+        run: bb10-build app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudberry-dev-bar
+          path: app/build/*.bar
+          if-no-files-found: error
