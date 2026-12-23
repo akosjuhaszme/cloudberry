@@ -3,6 +3,12 @@ import bb.cascades 1.4
 
 NavigationPane {
     id: nav
+    attachedObjects: [
+        ComponentDefinition {
+            id: aboutPageDefinition
+            source: "asset:///AboutPage.qml"
+        }
+    ]
 
 Page {
     id: page
@@ -41,6 +47,11 @@ Page {
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.loggedIn
             onTriggered: _mega.logout()
+        },
+        ActionItem {
+            title: qsTr("About")
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: nav.push(aboutPageDefinition.createObject())
         }
     ]
 
