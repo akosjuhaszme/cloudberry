@@ -254,7 +254,7 @@ void MegaClient::buildItems()
             item["handle"] = n->handle;
             item["title"] = n->name;
             item["folder"] = n->type == 1;
-            item["offline"] = m_offline.contains(n->handle);
+            item["offline"] = bool(m_offline.contains(n->handle));
             const QString when = n->timestamp > 0
                 ? QDateTime::fromTime_t(uint(n->timestamp)).toString("yyyy-MM-dd hh:mm") : QString();
             item["description"] = n->type == 1 ? tr("Folder") : sizeText(n->size) + (when.isEmpty() ? QString() : " · " + when);
