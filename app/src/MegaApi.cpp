@@ -556,3 +556,20 @@ QString megaUpload(const MegaSession &session, const QString &localPath, const Q
     megaLog(QString("upload finished, %1 bytes").arg(size));
     return QString();
 }
+
+QString megaMove(const MegaSession &session, const QString &handle, const QString &target)
+{
+    int err = 0;
+    QString net;
+    QVariantMap m;
+    m["a"] = "m";
+    m["n"] = handle;
+    m["t"] = target;
+    apiCall(m, session.sid, &err, &net);
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    megaLog(QString("moved an item (%1)").arg(target == handle ? "?" : "ok"));
+    return QString();
+}

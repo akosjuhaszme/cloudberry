@@ -29,6 +29,10 @@ MegaClient::MegaClient(QObject *parent)
     , m_nodesJob(0)
     , m_downloadJob(0)
     , m_uploadJob(0)
+    , m_queueTotal(0)
+    , m_queueDone(0)
+    , m_queueFailed(0)
+    , m_opJob(0)
     , m_downloading(false)
     , m_logSerial(-1)
 {
@@ -39,6 +43,7 @@ MegaClient::MegaClient(QObject *parent)
     connect(&m_nodesWatcher, SIGNAL(finished()), this, SLOT(onNodesDone()));
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
     connect(&m_uploadWatcher, SIGNAL(finished()), this, SLOT(onUploadDone()));
+    connect(&m_opWatcher, SIGNAL(finished()), this, SLOT(onOpDone()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -311,24 +316,112 @@ QString MegaClient::uniquePath(const QString &name) const
 
 void MegaClient::download(const QString &handle)
 {
-    if (m_downloadJob || m_uploadJob || !m_index.contains(handle))
+    downloadMany(QVariantList() << handle);
+}
+
+void MegaClient::downloadMany(const QVariantList &handles)
+{
+    int added = 0;
+    for (int i = 0; i < handles.size(); ++i) {
+        const QString h = handles.at(i).toString();
+        if (!m_index.contains(h) || m_nodes.at(m_index.value(h)).type != 0 || m_downloadQueue.contains(h))
+            continue; // folders are skipped
+        m_downloadQueue << h;
+        ++added;
+    }
+    if (added == 0) {
+        setStatus(tr("Only files can be downloaded (folders are skipped)."));
         return;
-    const MegaNode &n = m_nodes.at(m_index.value(handle));
-    if (n.type != 0)
+    }
+    m_queueTotal += added;
+    startNextTransfer();
+}
+
+void MegaClient::uploadMany(const QVariantList &localPaths)
+{
+    if (!canUploadHere()) {
+        setStatus(tr("Open a folder in your Cloud Drive to upload into it."));
         return;
-    m_downloadJob = new DownloadJob;
-    m_downloadJob->session = m_session;
-    m_downloadJob->node = n;
-    m_downloadJob->path = uniquePath(n.name);
-    m_downloading = true;
-    m_downloadText = tr("Downloading %1…").arg(n.name);
+    }
+    int added = 0;
+    for (int i = 0; i < localPaths.size(); ++i) {
+        QString path = localPaths.at(i).toString();
+        if (path.startsWith("file://"))
+            path = QUrl(path).toLocalFile();
+        if (path.isEmpty() || !QFileInfo(path).isFile())
+            continue;
+        m_uploadQueue << qMakePair(path, m_folder);
+        ++added;
+    }
+    if (added == 0)
+        return;
+    m_queueTotal += added;
+    startNextTransfer();
+}
+
+QString MegaClient::queuePrefix() const
+{
+    return m_queueTotal > 1 ? QString("(%1/%2) ").arg(m_queueDone + 1).arg(m_queueTotal) : QString();
+}
+
+void MegaClient::startNextTransfer()
+{
+    if (m_downloadJob || m_uploadJob)
+        return;
+    if (!m_downloadQueue.isEmpty()) {
+        const QString h = m_downloadQueue.takeFirst();
+        if (!m_index.contains(h)) {
+            ++m_queueDone;
+            ++m_queueFailed;
+            startNextTransfer();
+            return;
+        }
+        const MegaNode &n = m_nodes.at(m_index.value(h));
+        m_downloadJob = new DownloadJob;
+        m_downloadJob->session = m_session;
+        m_downloadJob->node = n;
+        m_downloadJob->path = uniquePath(n.name);
+        m_downloading = true;
+        m_downloadText = queuePrefix() + tr("Downloading %1…").arg(n.name);
+        emit downloadChanged();
+        m_progressTimer.start();
+        m_downloadWatcher.setFuture(QtConcurrent::run(&MegaClient::runDownload, m_downloadJob));
+        return;
+    }
+    if (!m_uploadQueue.isEmpty()) {
+        const QPair<QString, QString> next = m_uploadQueue.takeFirst();
+        const QFileInfo fi(next.first);
+        m_uploadJob = new UploadJob;
+        m_uploadJob->session = m_session;
+        m_uploadJob->path = next.first;
+        m_uploadJob->target = next.second;
+        m_uploadJob->name = fi.fileName();
+        m_uploadJob->size = fi.size();
+        m_downloading = true;
+        m_downloadText = queuePrefix() + tr("Uploading %1…").arg(fi.fileName());
+        emit downloadChanged();
+        m_progressTimer.start();
+        m_uploadWatcher.setFuture(QtConcurrent::run(&MegaClient::runUpload, m_uploadJob));
+        return;
+    }
+    // Queue finished.
+    m_downloading = false;
+    if (m_queueTotal > 1) {
+        m_downloadText = m_queueFailed == 0
+            ? tr("Done: %1 files.").arg(m_queueTotal)
+            : tr("Done: %1 of %2 files, %3 failed (last error: %4).")
+                  .arg(m_queueTotal - m_queueFailed).arg(m_queueTotal).arg(m_queueFailed).arg(m_lastError);
+    }
+    m_queueTotal = m_queueDone = m_queueFailed = 0;
     emit downloadChanged();
-    m_progressTimer.start();
-    m_downloadWatcher.setFuture(QtConcurrent::run(&MegaClient::runDownload, m_downloadJob));
 }
 
 void MegaClient::cancelDownload()
 {
+    const int dropped = m_downloadQueue.size() + m_uploadQueue.size();
+    m_downloadQueue.clear();
+    m_uploadQueue.clear();
+    m_queueTotal -= dropped;
     if (m_downloadJob)
         m_downloadJob->cancel = 1;
     if (m_uploadJob)
@@ -357,33 +450,7 @@ bool MegaClient::canUploadHere() const
 
 void MegaClient::upload(const QString &localPath)
 {
-    QString path = localPath;
-    if (path.startsWith("file://"))
-        path = QUrl(path).toLocalFile();
-    if (m_downloadJob || m_uploadJob)
-        return;
-    if (!canUploadHere()) {
-        setStatus(tr("Open a folder in your Cloud Drive to upload into it."));
-        return;
-    }
-    if (path.isEmpty())
-        return;
-    const QFileInfo fi(path);
-    if (!fi.isFile() || !fi.isReadable()) {
-        setStatus(tr("Cannot read %1.").arg(path));
-        return;
-    }
-    m_uploadJob = new UploadJob;
-    m_uploadJob->session = m_session;
-    m_uploadJob->path = path;
-    m_uploadJob->target = m_folder;
-    m_uploadJob->name = fi.fileName();
-    m_uploadJob->size = fi.size();
-    m_downloading = true;
-    m_downloadText = tr("Uploading %1…").arg(fi.fileName());
-    emit downloadChanged();
-    m_progressTimer.start();
-    m_uploadWatcher.setFuture(QtConcurrent::run(&MegaClient::runUpload, m_uploadJob));
+    uploadMany(QVariantList() << localPath);
 }
 
 void MegaClient::onUploadDone()
@@ -391,17 +458,21 @@ void MegaClient::onUploadDone()
     m_progressTimer.stop();
     UploadJob *job = m_uploadJob;
     m_uploadJob = 0;
-    m_downloading = false;
     if (!job)
         return;
-    if (job->error.isEmpty())
+    ++m_queueDone;
+    if (job->error.isEmpty()) {
         m_downloadText = tr("Uploaded: %1").arg(job->name);
-    else
+    } else {
+        ++m_queueFailed;
+        m_lastError = job->error;
         m_downloadText = job->error;
-    const bool ok = job->error.isEmpty();
+    }
     delete job;
     emit downloadChanged();
-    if (ok)
+    const bool more = !m_downloadQueue.isEmpty() || !m_uploadQueue.isEmpty();
+    startNextTransfer();
+    if (!more)
         refresh();
 }
 
@@ -421,7 +492,7 @@ void MegaClient::onProgressTick()
     if (m_uploadJob) {
         const qint64 doneKb = int(m_uploadJob->progress);
         const qint64 total = m_uploadJob->size;
-        QString t = tr("Uploading %1: %2").arg(m_uploadJob->name, sizeText(doneKb * 1024));
+        QString t = queuePrefix() + tr("Uploading %1: %2").arg(m_uploadJob->name, sizeText(doneKb * 1024));
         if (total > 0)
             t += tr(" of %1 (%2%)").arg(sizeText(total)).arg(int(doneKb * 1024 * 100 / total));
         m_downloadText = t;
@@ -432,7 +503,7 @@ void MegaClient::onProgressTick()
         return;
     const qint64 doneKb = int(m_downloadJob->progress);
     const qint64 total = m_downloadJob->node.size;
-    QString t = tr("Downloading %1: %2").arg(m_downloadJob->node.name, sizeText(doneKb * 1024));
+    QString t = queuePrefix() + tr("Downloading %1: %2").arg(m_downloadJob->node.name, sizeText(doneKb * 1024));
     if (total > 0)
         t += tr(" of %1 (%2%)").arg(sizeText(total)).arg(int(doneKb * 1024 * 100 / total));
     m_downloadText = t;
@@ -444,15 +515,146 @@ void MegaClient::onDownloadDone()
     m_progressTimer.stop();
     DownloadJob *job = m_downloadJob;
     m_downloadJob = 0;
-    m_downloading = false;
     if (!job)
         return;
+    ++m_queueDone;
     if (job->error.isEmpty()) {
         m_downloadText = tr("Saved to Downloads: %1").arg(QFileInfo(job->path).fileName());
         emit downloaded(job->path);
     } else {
+        ++m_queueFailed;
+        m_lastError = job->error;
         m_downloadText = job->error;
     }
     delete job;
     emit downloadChanged();
+    startNextTransfer();
+}
+
+// ---- Move / Rubbish bin ----
+
+bool MegaClient::isInside(const QString &handle, const QString &ancestor) const
+{
+    QString h = handle;
+    for (int guard = 0; guard < 200 && m_index.contains(h); ++guard) {
+        if (h == ancestor)
+            return true;
+        h = m_nodes.at(m_index.value(h)).parent;
+    }
+    return false;
+}
+
+bool MegaClient::inRubbish() const
+{
+    for (int i = 0; i < m_nodes.size(); ++i)
+        if (m_nodes.at(i).type == 4)
+            return isInside(m_folder, m_nodes.at(i).handle);
+    return false;
+}
+
+bool MegaClient::canMoveHere() const
+{
+    if (m_moveSet.isEmpty() || m_opJob || !m_index.contains(m_folder))
+        return false;
+    const int t = m_nodes.at(m_index.value(m_folder)).type;
+    if (t != 1 && t != 2 && t != 4)
+        return false;
+    for (int i = 0; i < m_moveSet.size(); ++i) {
+        if (isInside(m_folder, m_moveSet.at(i)))
+            return false; // into itself or below itself
+        if (m_index.contains(m_moveSet.at(i)) && m_nodes.at(m_index.value(m_moveSet.at(i))).parent == m_folder)
+            return false; // already here
+    }
+    return true;
+}
+
+void MegaClient::startMove(const QVariantList &handles)
+{
+    m_moveSet.clear();
+    for (int i = 0; i < handles.size(); ++i)
+        if (m_index.contains(handles.at(i).toString()))
+            m_moveSet << handles.at(i).toString();
+    if (!m_moveSet.isEmpty())
+        setStatus(tr("Open the target folder, then choose Move here in the ⋮ menu."));
+    emit moveChanged();
+}
+
+void MegaClient::cancelMove()
+{
+    m_moveSet.clear();
+    setStatus(QString());
+    emit moveChanged();
+}
+
+void MegaClient::moveHere()
+{
+    if (!canMoveHere())
+        return;
+    const QStringList handles = m_moveSet;
+    m_moveSet.clear();
+    emit moveChanged();
+    startOp(handles, m_folder, "move");
+}
+
+void MegaClient::trashItems(const QVariantList &handles)
+{
+    QString rubbish;
+    for (int i = 0; i < m_nodes.size(); ++i)
+        if (m_nodes.at(i).type == 4)
+            rubbish = m_nodes.at(i).handle;
+    if (rubbish.isEmpty() || inRubbish())
+        return;
+    QStringList list;
+    for (int i = 0; i < handles.size(); ++i)
+        if (m_index.contains(handles.at(i).toString()))
+            list << handles.at(i).toString();
+    if (!list.isEmpty())
+        startOp(list, rubbish, "trash");
+}
+
+void MegaClient::runOp(OpJob *job)
+{
+    job->done = 0;
+    for (int i = 0; i < job->handles.size(); ++i) {
+        const QString err = megaMove(job->session, job->handles.at(i), job->target);
+        if (!err.isEmpty()) {
+            job->error = err;
+            return;
+        }
+        ++job->done;
+    }
+}
+
+void MegaClient::startOp(const QStringList &handles, const QString &target, const QString &what)
+{
+    if (m_opJob)
+        return;
+    m_opJob = new OpJob;
+    m_opJob->session = m_session;
+    m_opJob->handles = handles;
+    m_opJob->target = target;
+    m_opJob->what = what;
+    m_opJob->done = 0;
+    setBusy(true);
+    setStatus(what == "trash" ? tr("Moving %1 items to the Rubbish bin…").arg(handles.size())
+                              : tr("Moving %1 items…").arg(handles.size()));
+    megaLog(QString("%1: %2 items").arg(what).arg(handles.size()));
+    m_opWatcher.setFuture(QtConcurrent::run(&MegaClient::runOp, m_opJob));
+}
+
+void MegaClient::onOpDone()
+{
+    OpJob *job = m_opJob;
+    m_opJob = 0;
+    setBusy(false);
+    if (!job)
+        return;
+    if (job->error.isEmpty())
+        setStatus(job->what == "trash" ? tr("%1 items moved to the Rubbish bin.").arg(job->done)
+                                       : tr("%1 items moved.").arg(job->done));
+    else
+        setStatus(tr("Stopped after %1 of %2 items: %3").arg(job->done).arg(job->handles.size()).arg(job->error));
+    delete job;
+    emit moveChanged();
+    refresh();
 }

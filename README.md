@@ -2,7 +2,7 @@
 
 Native BlackBerry 10 (Cascades) cloud storage client. **MEGA first**; Dropbox and OneDrive may follow.
 
-Status: **0.2.0 alpha** — sign in to MEGA, browse your Cloud Drive (and Rubbish bin), download files, upload files into a Cloud Drive folder (always as a new file; nothing is overwritten or deleted). Downloads are decrypted on the phone and saved to `Downloads` (`/accounts/1000/shared/downloads`).
+Status: **0.3.0 alpha** — sign in to MEGA, browse your Cloud Drive (and Rubbish bin), download files, upload files into a Cloud Drive folder (always as a new file; nothing is overwritten). Select several items (⋮ > Select, or long-press) to download, move or put them into the Rubbish bin; nothing is ever deleted permanently. Downloads are decrypted on the phone and saved to `Downloads` (`/accounts/1000/shared/downloads`).
 
 - Talks to MEGA's public API (`g.api.mega.co.nz`) through a bundled Mbed TLS (TLS 1.2/1.3), because BB10's own TLS stack is too old for many servers. MEGA's client-side encryption (AES, PBKDF2, RSA session id) is implemented on top of Mbed TLS; it contains no MEGA SDK code.
 - The password is only used to sign in and is never stored. The session id and the account's master key are kept in the app's private settings until you choose **Sign out**.
