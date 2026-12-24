@@ -44,7 +44,7 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
 // overwrites). progress receives KiB done; set cancel to non-zero to stop.
 QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
                    QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle,
-                   const QString &replaces = QString())
+                   const QString &replaces = QString());
 
 // Creates a folder under parentHandle. Returns "" or an error text.
 QString megaCreateFolder(const MegaSession &session, const QString &parentHandle, const QString &name,
