@@ -29,10 +29,51 @@ jobs:
           persist-credentials: false
       - name: Bundle third-party license
         run: bash .github/scripts/fetch-mbedtls.sh
-      - name: Build and package unsigned dev .bar
+      - name: Compile
         env:
           BB10_CONFIGURATION: Device-CMake
-        run: bb10-build app
+        run: bb10-build --compile-only app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-input
+          path: |
+            app/bar-descriptor.xml
+            app/assets
+            app/build/cmake/arm
+          if-no-files-found: error
+          retention-days: 1
+  # The toolchain's own packager dates from the PlayBook and leaves out the
+  # background program, so packaging uses the 10.3.1 SDK (same recipe as SyncBerry).
+  package:
+    name: Package .bar (BB10 NDK 10.3.1)
+    needs: bar
+    runs-on: ubuntu-24.04
+    env:
+      # BlackBerry Native SDK 10.3.1, yamsergey/bb10-ndk:0.6. Third party: pinned,
+      # no network, no secrets, sees only the files to package.
+      NDK_IMAGE: yamsergey/bb10-ndk@sha256:ab2f7a53011ec7792c8a7bb6ec63dcfd3d124d7fe55463cc25069b2f7e37a273
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-input
+          path: app
+      - name: Fetch the packager
+        run: docker pull -q "$NDK_IMAGE"
+      - name: Package unsigned dev .bar
+        run: |
+          docker run --rm --network none -v "$PWD/app:/app" -w /app --entrypoint /bin/bash "$NDK_IMAGE" -c '
+            . /root/bbndk/bbndk-env_10_3_1_995.sh
+            blackberry-nativepackager -package build/com.github.akosjuhaszme.cloudberry.bar -devMode bar-descriptor.xml -configuration Device-CMake'
+      - name: Check that the background program is in the package
+        run: |
+          python3 - <<'EOF'
+          import glob, zipfile
+          bar = zipfile.ZipFile(glob.glob('app/build/*.bar')[0])
+          manifest = bar.read('META-INF/MANIFEST.MF').decode().replace('\r\n', '\n').replace('\n ', '')
+          lines = [l for l in manifest.split('\n') if not l.startswith('Archive-Asset')]
+          print('\n'.join(lines))
+          assert any(l.startswith('Entry-Point:') and 'cloudberry-headless' in l for l in lines), 'no entry point for the background program'
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: cloudberry-dev-bar

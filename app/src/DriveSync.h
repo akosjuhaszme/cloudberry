@@ -30,20 +30,37 @@ struct DriveJob {
     MegaSession session;
     QStringList offline;     // handles marked "always available"
     QString statePath;       // sync state file in the app's data folder
+    bool camera;             // upload new camera pictures to "Camera Uploads"
+    qint64 cameraSince;      // only pictures taken after this (seconds since 1970)
+    QString cameraStatePath; // names already uploaded
+    qint64 maxBytes;         // 0 = no limit; the background program skips larger files
     QAtomicInt progress;     // KiB of the current transfer
     QAtomicInt cancel;
     // results
     QString error;
-    int downloaded, uploaded, skipped, failed;
+    int downloaded, uploaded, skipped, failed, cameraUploaded, tooBig;
     QString lastFailure;
     QMutex mutex;            // guards current
     QString current;         // file being transferred (written by the worker)
     void setCurrent(const QString &c) { QMutexLocker l(&mutex); current = c; }
     QString currentName() { QMutexLocker l(&mutex); return current; }
-    DriveJob() : downloaded(0), uploaded(0), skipped(0), failed(0) {}
+    DriveJob() : camera(false), cameraSince(0), maxBytes(0), downloaded(0), uploaded(0), skipped(0), failed(0),
+                 cameraUploaded(0), tooBig(0) {}
+    QString summary() const;
 };
 
+// Runs the "Always available" sync and the camera upload. Takes a lock so the
+// app and its background program never run at the same time; returns at once
+// (error set) if the other one is busy.
 void driveRun(DriveJob *job);
+
+// Builds a job from the saved settings (session, marked items, camera upload).
+// Returns 0 when signed out or when there is nothing to do.
+class QSettings;
+DriveJob *driveJobFromSettings(QSettings &settings);
+
+static const char *const kCameraDir = "/accounts/1000/shared/camera";
+static const char *const kCameraFolder = "Camera Uploads";
 
 // Shows / hides the drive in the File Manager (needs root: /bin/__root).
 // Returns "" or an error text.

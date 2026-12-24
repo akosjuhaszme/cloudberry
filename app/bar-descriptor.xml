@@ -2,7 +2,9 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.4.0</versionNumber>
+    <versionNumber>0.5.0</versionNumber>
+    <!-- Without this the packager silently drops entryPoint and invoke-target. -->
+    <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
@@ -11,13 +13,36 @@
     <!-- Used by CI (bb10-build with BB10_CONFIGURATION=Device-CMake). -->
     <configuration name="Device-CMake">
         <platformArchitecture>armle-v7</platformArchitecture>
-        <asset path="build/cmake/arm/o.le-v7-g/cloudberry" entry="true" type="Qnx/Elf">cloudberry</asset>
+        <asset entryPointId="CloudBerryUi" path="build/cmake/arm/o.le-v7-g/cloudberry" entry="true" type="Qnx/Elf">cloudberry</asset>
+        <asset entryPointId="CloudBerryHeadless" path="build/cmake/arm/o.le-v7-g/cloudberry-headless" type="Qnx/Elf">cloudberry-headless</asset>
     </configuration>
+    <entryPoint id="CloudBerryUi">
+        <name>CloudBerry</name>
+    </entryPoint>
+    <entryPoint id="CloudBerryHeadless">
+        <name>CloudBerryHeadless</name>
+        <entryPointType>Qnx/Elf</entryPointType>
+        <!-- Up to 10 MB of memory; without a class the system allows only 3 MB. -->
+        <permission system="true">_sys_headless_large</permission>
+    </entryPoint>
+    <!-- Started by the timer that src/BackgroundTimer.cpp registers under this id. -->
+    <invoke-target id="com.github.akosjuhaszme.cloudberry.headless" system="false">
+        <invoke-target-type>application.headless</invoke-target-type>
+        <invoke-target-name>CloudBerry</invoke-target-name>
+        <entry-point-id>CloudBerryHeadless</entry-point-id>
+        <filter>
+            <action>bb.action.system.TIMER_FIRED</action>
+            <mime-type>application/vnd.blackberry.system.event.TIMER_FIRED</mime-type>
+        </filter>
+    </invoke-target>
     <icon>
         <image>assets/icon.png</image>
     </icon>
     <asset path="assets">assets</asset>
     <permission system="true">run_native</permission>
     <permission>access_shared</permission>
+    <!-- Lets the timer start cloudberry-headless; it runs shortly, then quits. -->
+    <permission system="true">_sys_run_headless</permission>
+    <permission>run_when_backgrounded</permission>
     <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib"/>
 </qnx>

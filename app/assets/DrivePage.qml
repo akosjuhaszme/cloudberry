@@ -11,10 +11,11 @@ Page {
             title: qsTr("Sync now")
             imageSource: "asset:///images/ic_refresh.png"
             ActionBar.placement: ActionBarPlacement.Signature
-            enabled: !_mega.driveSyncing && _mega.offlineCount > 0
+            enabled: !_mega.driveSyncing && (_mega.offlineCount > 0 || _mega.cameraUpload)
             onTriggered: _mega.syncDrive()
         }
     ]
+    ScrollView {
     Container {
         leftPadding: ui.du(2)
         rightPadding: ui.du(2)
@@ -46,6 +47,47 @@ Page {
                 }
             }
         }
+        Container {
+            topPadding: ui.du(1)
+            layout: StackLayout {
+                orientation: LayoutOrientation.LeftToRight
+            }
+            Label {
+                text: qsTr("Upload new camera pictures to “Camera Uploads” on MEGA")
+                multiline: true
+                verticalAlignment: VerticalAlignment.Center
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+            }
+            ToggleButton {
+                checked: _mega.cameraUpload
+                onCheckedChanged: _mega.cameraUpload = checked
+            }
+        }
+        Container {
+            topPadding: ui.du(1)
+            layout: StackLayout {
+                orientation: LayoutOrientation.LeftToRight
+            }
+            Button {
+                text: _mega.backgroundMinutes > 0 ? qsTr("Background: every %1 min").arg(_mega.backgroundMinutes) : qsTr("Background: off")
+                onClicked: _mega.nextBackgroundInterval()
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+            }
+            Button {
+                text: qsTr("Test")
+                preferredWidth: ui.du(16)
+                onClicked: _mega.tryBackgroundNow()
+            }
+        }
+        Label {
+            text: _mega.backgroundLast != "" ? qsTr("Last background sync: %1").arg(_mega.backgroundLast) : qsTr("No background sync yet. Open this app once after installing it so the timer is set.")
+            multiline: true
+            textStyle.base: SystemDefaults.TextStyles.SmallText
+        }
         Label {
             text: _mega.driveStatus
             visible: _mega.driveStatus != ""
@@ -55,6 +97,7 @@ Page {
             title: qsTr("Always available: tap to remove the mark")
         }
         ListView {
+            preferredHeight: ui.du(60)
             dataModel: ArrayDataModel {
                 id: offlineModel
             }
@@ -69,6 +112,7 @@ Page {
             ]
             onTriggered: _mega.setOffline([offlineModel.data(indexPath).handle], false)
         }
+    }
     }
     function fill() {
         offlineModel.clear();

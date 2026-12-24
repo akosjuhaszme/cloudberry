@@ -34,6 +34,7 @@ MegaClient::MegaClient(QObject *parent)
     , m_queueFailed(0)
     , m_opJob(0)
     , m_driveJob(0)
+    , m_background(new BackgroundTimer(this))
     , m_downloading(false)
     , m_logSerial(-1)
 {
@@ -51,6 +52,9 @@ MegaClient::MegaClient(QObject *parent)
     m_driveTimer.setInterval(15 * 60 * 1000);
     m_driveProgress.setInterval(1000);
     m_offline = m_settings.value("drive/offline").toStringList();
+    connect(m_background, SIGNAL(message(QString)), this, SLOT(onBackgroundMessage(QString)));
+    // The system only takes timer requests from the app in the foreground.
+    QTimer::singleShot(3000, this, SLOT(updateBackground()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -150,6 +154,7 @@ void MegaClient::onLoginDone()
     saveSession();
     emit sessionChanged();
     refresh();
+    updateBackground();
 }
 
 void MegaClient::saveSession()
@@ -163,6 +168,7 @@ void MegaClient::saveSession()
 void MegaClient::logout()
 {
     cancelDownload();
+    m_background->apply(0);
     if (m_driveJob)
         m_driveJob->cancel = 1;
     m_driveTimer.stop();
@@ -221,7 +227,7 @@ void MegaClient::onNodesDone()
     setStatus(QString());
     buildItems();
     // Keep the "always available" copies fresh while the app is open.
-    if (!m_offline.isEmpty() && (!m_lastDriveSync.isValid() || m_lastDriveSync.secsTo(QDateTime::currentDateTime()) > 600))
+    if ((!m_offline.isEmpty() || cameraUpload()) && (!m_lastDriveSync.isValid() || m_lastDriveSync.secsTo(QDateTime::currentDateTime()) > 600))
         syncDrive();
 }
 
@@ -691,6 +697,7 @@ void MegaClient::setOffline(const QVariantList &handles, bool on)
     }
     m_settings.setValue("drive/offline", m_offline);
     m_settings.sync();
+    updateBackground();
     megaLog(QString("always available: %1 items").arg(m_offline.size()));
     buildItems();
     emit driveChanged();
@@ -740,13 +747,15 @@ void MegaClient::runDrive(DriveJob *job)
 
 void MegaClient::syncDrive()
 {
-    if (m_driveJob || m_session.sid.isEmpty() || m_offline.isEmpty())
+    if (m_driveJob || m_session.sid.isEmpty())
         return;
-    m_driveJob = new DriveJob;
-    m_driveJob->session = m_session;
-    m_driveJob->offline = m_offline;
-    m_driveJob->statePath = QDir::homePath() + "/drive-state.txt";
+    m_settings.sync();
+    m_driveJob = driveJobFromSettings(m_settings);
+    if (!m_driveJob)
+        return;
     m_driveStatus = tr("Syncing the always available items…");
+    if (m_driveJob->camera)
+        m_driveStatus = tr("Syncing…");
     m_driveTimer.start();
     m_driveProgress.start();
     emit driveChanged();
@@ -772,16 +781,71 @@ void MegaClient::onDriveDone()
         return;
     m_lastDriveSync = QDateTime::currentDateTime();
     const QString when = m_lastDriveSync.toString("hh:mm");
-    if (!job->error.isEmpty())
-        m_driveStatus = tr("Sync failed at %1: %2").arg(when, job->error);
-    else {
-        m_driveStatus = tr("Synced at %1: %2 downloaded, %3 uploaded").arg(when).arg(job->downloaded).arg(job->uploaded);
-        if (job->failed > 0)
-            m_driveStatus += tr(", %1 failed (%2)").arg(job->failed).arg(job->lastFailure);
-    }
-    const bool uploaded = job->uploaded > 0;
+    m_driveStatus = job->error.isEmpty() ? tr("Synced at %1: %2").arg(when, job->summary())
+                                         : tr("Sync failed at %1: %2").arg(when, job->error);
+    const bool uploaded = job->uploaded > 0 || job->cameraUploaded > 0;
     delete job;
     emit driveChanged();
     if (uploaded)
         refresh();
+}
+
+// ---- Background sync and camera upload ----
+
+bool MegaClient::cameraUpload() const
+{
+    return m_settings.value("camera/on", false).toBool();
+}
+
+void MegaClient::setCameraUpload(bool on)
+{
+    if (on == cameraUpload())
+        return;
+    m_settings.setValue("camera/on", on);
+    if (on) // only pictures taken from now on
+        m_settings.setValue("camera/since", qint64(QDateTime::currentDateTime().toTime_t()));
+    m_settings.sync();
+    megaLog(on ? "camera upload: on" : "camera upload: off");
+    m_driveStatus = on ? tr("New camera pictures will be uploaded to \"%1\" on MEGA.").arg(QString::fromLatin1(kCameraFolder))
+                       : tr("Camera upload is off.");
+    emit driveChanged();
+    updateBackground();
+}
+
+int MegaClient::backgroundMinutes() const
+{
+    return m_settings.value("background/minutes", 30).toInt();
+}
+
+QString MegaClient::backgroundLast() const
+{
+    const_cast<QSettings &>(m_settings).sync();
+    return m_settings.value("background/last").toString();
+}
+
+void MegaClient::updateBackground()
+{
+    const bool needed = !m_session.sid.isEmpty() && (!m_offline.isEmpty() || cameraUpload());
+    m_background->ensure(needed ? backgroundMinutes() : 0);
+}
+
+void MegaClient::nextBackgroundInterval()
+{
+    const int now = backgroundMinutes();
+    m_settings.setValue("background/minutes", now == 30 ? 60 : now == 60 ? 0 : now == 0 ? 15 : 30);
+    m_settings.sync();
+    emit driveChanged();
+    const bool needed = !m_session.sid.isEmpty() && (!m_offline.isEmpty() || cameraUpload());
+    m_background->apply(needed ? backgroundMinutes() : 0);
+}
+
+void MegaClient::tryBackgroundNow()
+{
+    m_background->tryNow();
+}
+
+void MegaClient::onBackgroundMessage(const QString &line)
+{
+    m_driveStatus = line;
+    emit driveChanged();
 }

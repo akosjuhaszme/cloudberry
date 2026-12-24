@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "DriveSync.h"
+#include "SyncLock.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -8,6 +9,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QSettings>
 #include <QSet>
 #include <QTextStream>
 #include <QtAlgorithms>
@@ -107,12 +109,44 @@ QString relPath(const QList<MegaNode> &nodes, const Tree &t, const QString &hand
 
 } // namespace
 
+static void driveSync(DriveJob *job, const QList<MegaNode> &nodes);
+static void cameraUpload(DriveJob *job, const QList<MegaNode> &nodes);
+
+QString DriveJob::summary() const
+{
+    if (!error.isEmpty())
+        return error;
+    QString s = QObject::tr("%1 downloaded, %2 uploaded").arg(downloaded).arg(uploaded);
+    if (camera)
+        s += QObject::tr(", %1 camera pictures").arg(cameraUploaded);
+    if (tooBig > 0)
+        s += QObject::tr(", %1 large files left for the open app").arg(tooBig);
+    if (failed > 0)
+        s += QObject::tr(", %1 failed (%2)").arg(failed).arg(lastFailure);
+    return s;
+}
+
 void driveRun(DriveJob *job)
 {
+    const QByteArray lock = (QDir::homePath() + "/sync.lock").toLocal8Bit();
+    if (!syncLockAcquire(lock.constData())) {
+        job->error = QObject::tr("Another sync is running.");
+        return;
+    }
     QList<MegaNode> nodes;
     job->error = megaFetchNodes(job->session, &nodes);
-    if (!job->error.isEmpty())
-        return;
+    if (job->error.isEmpty()) {
+        if (!job->offline.isEmpty())
+            driveSync(job, nodes);
+        if (job->camera && job->cancel == 0 && job->error.isEmpty())
+            cameraUpload(job, nodes);
+    }
+    syncLockRelease(lock.constData());
+    megaLog("sync: " + job->summary());
+}
+
+static void driveSync(DriveJob *job, const QList<MegaNode> &nodes)
+{
     Tree t;
     for (int i = 0; i < nodes.size(); ++i) {
         t.index.insert(nodes.at(i).handle, i);
@@ -182,6 +216,10 @@ void driveRun(DriveJob *job)
         }
         if (!fetch)
             continue;
+        if (job->maxBytes > 0 && n.size > job->maxBytes) {
+            ++job->tooBig;
+            continue;
+        }
         QDir().mkpath(QFileInfo(local).path());
         job->setCurrent(n.name);
         job->progress = 0;
@@ -225,6 +263,10 @@ void driveRun(DriveJob *job)
             }
             if (fi.fileName().endsWith(".part") || wantFiles.contains(rel) || st.contains(rel))
                 continue; // on MEGA already, or deleted there (never uploaded again)
+            if (job->maxBytes > 0 && fi.size() > job->maxBytes) {
+                ++job->tooBig;
+                continue;
+            }
             job->setCurrent(fi.fileName());
             job->progress = 0;
             QString handle;
@@ -242,8 +284,71 @@ void driveRun(DriveJob *job)
     }
     saveState(job->statePath, st);
     job->setCurrent(QString());
-    megaLog(QString("drive sync: %1 down, %2 up, %3 skipped, %4 failed")
-                .arg(job->downloaded).arg(job->uploaded).arg(job->skipped).arg(job->failed));
+}
+
+// New pictures and videos from the phone's camera go to "Camera Uploads" in
+// the Cloud Drive (created if missing). Add-only: nothing is deleted.
+static void cameraUpload(DriveJob *job, const QList<MegaNode> &nodes)
+{
+    QString root, target;
+    for (int i = 0; i < nodes.size(); ++i)
+        if (nodes.at(i).type == 2)
+            root = nodes.at(i).handle;
+    for (int i = 0; i < nodes.size() && target.isEmpty(); ++i)
+        if (nodes.at(i).type == 1 && nodes.at(i).parent == root && nodes.at(i).name == QString::fromLatin1(kCameraFolder))
+            target = nodes.at(i).handle;
+    QSet<QString> done;
+    {
+        QFile f(job->cameraStatePath);
+        if (f.open(QIODevice::ReadOnly)) {
+            QTextStream in(&f);
+            in.setCodec("UTF-8");
+            while (!in.atEnd()) {
+                const QString line = in.readLine();
+                if (!line.isEmpty())
+                    done.insert(line);
+            }
+        }
+    }
+    const QDir dir(QString::fromLatin1(kCameraDir));
+    const QFileInfoList files = dir.entryInfoList(QDir::Files, QDir::Time | QDir::Reversed);
+    const qint64 now = QDateTime::currentDateTime().toTime_t();
+    for (int i = 0; i < files.size() && job->cancel == 0; ++i) {
+        const QFileInfo fi = files.at(i);
+        const qint64 mtime = fi.lastModified().toTime_t();
+        if (mtime < job->cameraSince || done.contains(fi.fileName()) || fi.fileName().startsWith('.'))
+            continue;
+        if (now - mtime < 15)
+            continue; // may still be being written
+        if (job->maxBytes > 0 && fi.size() > job->maxBytes) {
+            ++job->tooBig;
+            continue;
+        }
+        if (target.isEmpty()) {
+            const QString err = megaCreateFolder(job->session, root, QString::fromLatin1(kCameraFolder), &target);
+            if (!err.isEmpty()) {
+                ++job->failed;
+                job->lastFailure = QString::fromLatin1(kCameraFolder) + ": " + err;
+                return;
+            }
+        }
+        job->setCurrent(fi.fileName());
+        job->progress = 0;
+        QString handle;
+        const QString err = megaUpload(job->session, fi.filePath(), target, &job->progress, &job->cancel, &handle);
+        if (!err.isEmpty()) {
+            ++job->failed;
+            job->lastFailure = fi.fileName() + ": " + err;
+            continue;
+        }
+        ++job->cameraUploaded;
+        QFile f(job->cameraStatePath);
+        if (f.open(QIODevice::Append)) {
+            f.write(fi.fileName().toUtf8() + "\n");
+            f.close();
+        }
+    }
+    job->setCurrent(QString());
 }
 
 static QString runRoot(const QString &script)
@@ -294,4 +399,25 @@ QString driveUnregister()
 bool driveRegistered()
 {
     return QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink();
+}
+
+DriveJob *driveJobFromSettings(QSettings &settings)
+{
+    settings.sync();
+    MegaSession session;
+    session.sid = settings.value("session/sid").toString();
+    session.masterKey = QByteArray::fromBase64(settings.value("session/key").toByteArray());
+    session.userHandle = settings.value("session/user").toString();
+    const QStringList offline = settings.value("drive/offline").toStringList();
+    const bool camera = settings.value("camera/on", false).toBool();
+    if (session.sid.isEmpty() || session.masterKey.size() != 16 || (offline.isEmpty() && !camera))
+        return 0;
+    DriveJob *job = new DriveJob;
+    job->session = session;
+    job->offline = offline;
+    job->statePath = QDir::homePath() + "/drive-state.txt";
+    job->camera = camera;
+    job->cameraSince = settings.value("camera/since").toLongLong();
+    job->cameraStatePath = QDir::homePath() + "/camera-state.txt";
+    return job;
 }
