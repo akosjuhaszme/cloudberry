@@ -35,7 +35,7 @@ QString megaErrorText(int code)
     case -16: return QObject::tr("The account is blocked.");
     case -17: return QObject::tr("Over quota.");
     case -18: return QObject::tr("MEGA is temporarily unavailable.");
-    case -26: return QObject::tr("This account uses two-factor authentication, which CloudBerry does not support yet.");
+    case -26: return QObject::tr("Enter the 6-digit code from your authenticator app.");
     default: return QObject::tr("MEGA error %1.").arg(code);
     }
 }
@@ -223,41 +223,60 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
     return QVariant();
 }
 
-QString megaLogin(const QString &email, const QString &password, MegaSession *session)
+QString megaLogin(const QString &email, const QString &password, MegaSession *session,
+                  const QString &mfaCode, QByteArray *pwKeyCache, QByteArray *uhCache, int *apiError)
 {
     const QString user = email.trimmed().toLower();
-    const std::string pw = toStd(password.toUtf8());
     int err = 0;
     QString net;
-    QVariantMap pre;
-    pre["a"] = "us0";
-    pre["user"] = user;
-    const QVariantMap pre0 = apiCall(pre, QString(), &err, &net).toMap();
-    if (!net.isEmpty())
-        return net;
-    if (err)
-        return megaErrorText(err);
     std::string pwKey, uh;
-    megaLog(QString("account version %1").arg(pre0.value("v").toInt()));
-    if (pre0.value("v").toInt() == 2) {
-        const std::string derived = megaDeriveV2(pw, b64urlDecode(toStd(pre0.value("s").toString().toLatin1())));
-        if (derived.size() != 32)
-            return QObject::tr("Could not derive the password key.");
-        pwKey = derived.substr(0, 16);
-        uh = b64urlEncode(derived.substr(16, 16));
+    if (pwKeyCache && uhCache && pwKeyCache->size() == 16 && !uhCache->isEmpty()) {
+        pwKey = toStd(*pwKeyCache);
+        uh = toStd(*uhCache);
     } else {
-        pwKey = megaPrepareKeyV1(pw);
-        uh = megaUserHashV1(toStd(user.toUtf8()), pwKey);
+        const std::string pw = toStd(password.toUtf8());
+        QVariantMap pre;
+        pre["a"] = "us0";
+        pre["user"] = user;
+        const QVariantMap pre0 = apiCall(pre, QString(), &err, &net).toMap();
+        if (!net.isEmpty())
+            return net;
+        if (err)
+            return megaErrorText(err);
+        megaLog(QString("account version %1").arg(pre0.value("v").toInt()));
+        if (pre0.value("v").toInt() == 2) {
+            const std::string derived = megaDeriveV2(pw, b64urlDecode(toStd(pre0.value("s").toString().toLatin1())));
+            if (derived.size() != 32)
+                return QObject::tr("Could not derive the password key.");
+            pwKey = derived.substr(0, 16);
+            uh = b64urlEncode(derived.substr(16, 16));
+        } else {
+            pwKey = megaPrepareKeyV1(pw);
+            uh = megaUserHashV1(toStd(user.toUtf8()), pwKey);
+        }
     }
     QVariantMap us;
     us["a"] = "us";
     us["user"] = user;
     us["uh"] = QString::fromLatin1(uh.c_str());
+    const QString code = mfaCode.trimmed().remove(' ');
+    if (!code.isEmpty())
+        us["mfa"] = code;
     const QVariantMap res = apiCall(us, QString(), &err, &net).toMap();
     if (!net.isEmpty())
         return net;
-    if (err)
+    if (err) {
+        if (apiError)
+            *apiError = err;
+        if (err == -26 && pwKeyCache && uhCache) {
+            *pwKeyCache = toQ(pwKey);
+            *uhCache = toQ(uh);
+            megaLog("two-factor code needed");
+        }
+        if (err == -26 && !code.isEmpty())
+            return QObject::tr("The code was not accepted. Enter the current 6-digit code.");
         return megaErrorText(err);
+    }
     const std::string master = aesEcbDecrypt(pwKey, b64urlDecode(toStd(res.value("k").toString().toLatin1())));
     if (master.size() != 16)
         return QObject::tr("Could not decrypt the master key.");
