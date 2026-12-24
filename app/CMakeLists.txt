@@ -25,4 +25,4 @@ qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h)
 add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/MegaApi.cpp src/MegaCrypto.cpp src/TlsHttp.cpp ${MOC_SOURCES})
 target_include_directories(cloudberry PRIVATE src)
 target_link_libraries(cloudberry PRIVATE
-    bbcascades bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)
+    bbcascades bbcascadespickers bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)

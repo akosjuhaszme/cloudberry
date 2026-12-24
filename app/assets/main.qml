@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import bb.cascades 1.4
+import bb.cascades.pickers 1.0
 
 NavigationPane {
     id: nav
@@ -11,6 +12,12 @@ NavigationPane {
         ComponentDefinition {
             id: logPageDefinition
             source: "asset:///LogPage.qml"
+        },
+        FilePicker {
+            id: uploadPicker
+            type: FileType.Other
+            title: qsTr("Upload to MEGA")
+            onFileSelected: _mega.upload(selectedFiles[0])
         }
     ]
 
@@ -42,6 +49,18 @@ Page {
             onTriggered: _mega.goUp()
         },
         ActionItem {
+            title: qsTr("Upload")
+            imageSource: "asset:///images/ic_upload.png"
+            ActionBar.placement: ActionBarPlacement.Signature
+            enabled: _mega.loggedIn && !_mega.downloading
+            onTriggered: {
+                if (_mega.canUploadHere())
+                    uploadPicker.open();
+                else
+                    _mega.upload("");
+            }
+        },
+        ActionItem {
             title: qsTr("Refresh")
             imageSource: "asset:///images/ic_refresh.png"
             ActionBar.placement: ActionBarPlacement.OnBar
@@ -49,7 +68,7 @@ Page {
             onTriggered: _mega.refresh()
         },
         ActionItem {
-            title: qsTr("Cancel download")
+            title: qsTr("Cancel transfer")
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.downloading
             onTriggered: _mega.cancelDownload()
