@@ -6,6 +6,7 @@
 #include <bb/system/Clipboard>
 #include <QDir>
 #include <QFileInfo>
+#include <QUrl>
 #include <QtCore/QtConcurrentRun>
 
 static const char *kDownloadDir = "/accounts/1000/shared/downloads";
@@ -27,6 +28,7 @@ MegaClient::MegaClient(QObject *parent)
     , m_loginJob(0)
     , m_nodesJob(0)
     , m_downloadJob(0)
+    , m_uploadJob(0)
     , m_downloading(false)
     , m_logSerial(-1)
 {
@@ -36,6 +38,7 @@ MegaClient::MegaClient(QObject *parent)
     connect(&m_loginWatcher, SIGNAL(finished()), this, SLOT(onLoginDone()));
     connect(&m_nodesWatcher, SIGNAL(finished()), this, SLOT(onNodesDone()));
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
+    connect(&m_uploadWatcher, SIGNAL(finished()), this, SLOT(onUploadDone()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -308,7 +311,7 @@ QString MegaClient::uniquePath(const QString &name) const
 
 void MegaClient::download(const QString &handle)
 {
-    if (m_downloadJob || !m_index.contains(handle))
+    if (m_downloadJob || m_uploadJob || !m_index.contains(handle))
         return;
     const MegaNode &n = m_nodes.at(m_index.value(handle));
     if (n.type != 0)
@@ -328,6 +331,78 @@ void MegaClient::cancelDownload()
 {
     if (m_downloadJob)
         m_downloadJob->cancel = 1;
+    if (m_uploadJob)
+        m_uploadJob->cancel = 1;
+}
+
+void MegaClient::runUpload(UploadJob *job)
+{
+    job->error = megaUpload(job->session, job->path, job->target, &job->progress, &job->cancel, &job->handle);
+}
+
+bool MegaClient::canUploadHere() const
+{
+    // Only inside the Cloud Drive (not the Rubbish bin or Inbox).
+    QString h = m_folder;
+    for (int guard = 0; guard < 100 && m_index.contains(h); ++guard) {
+        const MegaNode &n = m_nodes.at(m_index.value(h));
+        if (n.type == 2)
+            return true;
+        if (n.type != 1)
+            return false;
+        h = n.parent;
+    }
+    return false;
+}
+
+void MegaClient::upload(const QString &localPath)
+{
+    QString path = localPath;
+    if (path.startsWith("file://"))
+        path = QUrl(path).toLocalFile();
+    if (m_downloadJob || m_uploadJob)
+        return;
+    if (!canUploadHere()) {
+        setStatus(tr("Open a folder in your Cloud Drive to upload into it."));
+        return;
+    }
+    if (path.isEmpty())
+        return;
+    const QFileInfo fi(path);
+    if (!fi.isFile() || !fi.isReadable()) {
+        setStatus(tr("Cannot read %1.").arg(path));
+        return;
+    }
+    m_uploadJob = new UploadJob;
+    m_uploadJob->session = m_session;
+    m_uploadJob->path = path;
+    m_uploadJob->target = m_folder;
+    m_uploadJob->name = fi.fileName();
+    m_uploadJob->size = fi.size();
+    m_downloading = true;
+    m_downloadText = tr("Uploading %1…").arg(fi.fileName());
+    emit downloadChanged();
+    m_progressTimer.start();
+    m_uploadWatcher.setFuture(QtConcurrent::run(&MegaClient::runUpload, m_uploadJob));
+}
+
+void MegaClient::onUploadDone()
+{
+    m_progressTimer.stop();
+    UploadJob *job = m_uploadJob;
+    m_uploadJob = 0;
+    m_downloading = false;
+    if (!job)
+        return;
+    if (job->error.isEmpty())
+        m_downloadText = tr("Uploaded: %1").arg(job->name);
+    else
+        m_downloadText = job->error;
+    const bool ok = job->error.isEmpty();
+    delete job;
+    emit downloadChanged();
+    if (ok)
+        refresh();
 }
 
 void MegaClient::onLoginTick()
@@ -343,6 +418,16 @@ void MegaClient::onLoginTick()
 
 void MegaClient::onProgressTick()
 {
+    if (m_uploadJob) {
+        const qint64 doneKb = int(m_uploadJob->progress);
+        const qint64 total = m_uploadJob->size;
+        QString t = tr("Uploading %1: %2").arg(m_uploadJob->name, sizeText(doneKb * 1024));
+        if (total > 0)
+            t += tr(" of %1 (%2%)").arg(sizeText(total)).arg(int(doneKb * 1024 * 100 / total));
+        m_downloadText = t;
+        emit downloadChanged();
+        return;
+    }
     if (!m_downloadJob)
         return;
     const qint64 doneKb = int(m_downloadJob->progress);

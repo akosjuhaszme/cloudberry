@@ -40,6 +40,11 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes);
 QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
                      QAtomicInt *progress, QAtomicInt *cancel);
 
+// Uploads a local file into the folder targetHandle as a new file (never
+// overwrites). progress receives KiB done; set cancel to non-zero to stop.
+QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
+                   QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle);
+
 // While MEGA's proof of work runs: number of hashes tried so far, else -1.
 int megaHashcashProgress();
 // Level (easiness 0-255) and round number of the current/last check.

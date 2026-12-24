@@ -57,4 +57,29 @@ private:
     size_t m_off;
 };
 
+// MEGA upload MAC: CBC-MAC of each chunk (IV = nonce||nonce, zero-padded last
+// block), chained into the file MAC; metaMac() gives the 8-byte meta MAC.
+class MegaMac
+{
+public:
+    MegaMac(const std::string &aesKey, const std::string &nonce8);
+    ~MegaMac();
+    void addChunk(const char *data, size_t len);
+    std::string metaMac();
+
+private:
+    mbedtls_aes_context m_aes;
+    unsigned char m_nonce[8];
+    unsigned char m_file[16];
+};
+
+// Upload chunk boundaries (as MEGA's SDK): 128 KiB, 256 KiB, ... 1 MiB, then 1 MiB each.
+long long megaChunkEnd(long long start, long long size);
+
+// Cryptographically random bytes (Mbed TLS CTR-DRBG).
+std::string megaRandom(size_t n);
+
+// Encrypted node attribute "MEGA{json}" (zero-padded, AES-CBC zero IV), MEGA base64.
+std::string megaEncryptAttr(const std::string &json, const std::string &aesKey);
+
 #endif

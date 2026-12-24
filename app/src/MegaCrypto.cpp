@@ -10,6 +10,8 @@
 #include <time.h>
 #include <pthread.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
 
 static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -364,4 +366,92 @@ std::string megaHashcash(const std::string &tokenB64, int easiness, int maxSecon
     nonce[2] = char(sh.nonce >> 8);
     nonce[3] = char(sh.nonce);
     return b64urlEncode(nonce);
+}
+
+// ---- Upload helpers ----
+
+MegaMac::MegaMac(const std::string &aesKey, const std::string &nonce8)
+{
+    mbedtls_aes_init(&m_aes);
+    mbedtls_aes_setkey_enc(&m_aes, (const unsigned char *)aesKey.data(), 128);
+    memcpy(m_nonce, nonce8.data(), 8);
+    memset(m_file, 0, 16);
+}
+
+MegaMac::~MegaMac()
+{
+    mbedtls_aes_free(&m_aes);
+}
+
+void MegaMac::addChunk(const char *data, size_t len)
+{
+    unsigned char mac[16];
+    memcpy(mac, m_nonce, 8);
+    memcpy(mac + 8, m_nonce, 8);
+    for (size_t off = 0; off < len; off += 16) {
+        const size_t n = len - off < 16 ? len - off : 16;
+        for (size_t i = 0; i < n; ++i)
+            mac[i] ^= (unsigned char)data[off + i];
+        mbedtls_aes_crypt_ecb(&m_aes, MBEDTLS_AES_ENCRYPT, mac, mac);
+    }
+    for (int i = 0; i < 16; ++i)
+        m_file[i] ^= mac[i];
+    mbedtls_aes_crypt_ecb(&m_aes, MBEDTLS_AES_ENCRYPT, m_file, m_file);
+}
+
+std::string MegaMac::metaMac()
+{
+    std::string out(8, '\0');
+    for (int i = 0; i < 4; ++i) {
+        out[i] = char(m_file[i] ^ m_file[4 + i]);
+        out[4 + i] = char(m_file[8 + i] ^ m_file[12 + i]);
+    }
+    return out;
+}
+
+long long megaChunkEnd(long long start, long long size)
+{
+    const long long seg = 131072;
+    long long cp = 0;
+    for (int i = 1; i <= 8; ++i) {
+        const long long np = cp + i * seg;
+        if (start >= cp && start < np)
+            return np < size ? np : size;
+        cp = np;
+    }
+    const long long end = start + 8 * seg;
+    return end < size ? end : size;
+}
+
+std::string megaRandom(size_t n)
+{
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&drbg);
+    std::string out(n, '\0');
+    const char *pers = "cloudberry-upload";
+    if (mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)pers, strlen(pers)) != 0
+        || mbedtls_ctr_drbg_random(&drbg, (unsigned char *)&out[0], n) != 0)
+        out.clear();
+    mbedtls_ctr_drbg_free(&drbg);
+    mbedtls_entropy_free(&entropy);
+    return out;
+}
+
+std::string megaEncryptAttr(const std::string &json, const std::string &aesKey)
+{
+    std::string plain = "MEGA" + json;
+    while (plain.size() % 16)
+        plain += '\0';
+    mbedtls_aes_context aes;
+    mbedtls_aes_init(&aes);
+    mbedtls_aes_setkey_enc(&aes, (const unsigned char *)aesKey.data(), 128);
+    unsigned char iv[16];
+    memset(iv, 0, sizeof iv);
+    std::string out(plain.size(), '\0');
+    mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_ENCRYPT, plain.size(), iv,
+                          (const unsigned char *)plain.data(), (unsigned char *)&out[0]);
+    mbedtls_aes_free(&aes);
+    return b64urlEncode(out);
 }

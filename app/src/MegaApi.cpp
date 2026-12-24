@@ -4,6 +4,7 @@
 #include "TlsHttp.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QTime>
@@ -421,5 +422,137 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
     if (!QFile::rename(path + ".part", path))
         return QObject::tr("Could not rename the downloaded file.");
     megaLog(QString("download finished, %1 bytes").arg(node.size));
+    return QString();
+}
+
+// Upload as MEGA's SDK / mega.py do: random 128-bit key + 64-bit nonce, AES-CTR
+// encrypted chunks POSTed to <upload url>/<offset>, CBC-MAC per chunk, then
+// command "p" creates the new file node. Never overwrites or deletes anything.
+QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
+                   QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle)
+{
+    QFile file(localPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return QObject::tr("Cannot read %1: %2").arg(localPath, file.errorString());
+    const qint64 size = file.size();
+    const std::string rnd = megaRandom(24);
+    if (rnd.size() != 24)
+        return QObject::tr("No random numbers available for the file key.");
+    const std::string aesKey = rnd.substr(0, 16);
+    const std::string nonce = rnd.substr(16, 8);
+
+    int err = 0;
+    QString net;
+    QVariantMap u;
+    u["a"] = "u";
+    u["s"] = size;
+    u["ssl"] = 2;
+    const QVariantMap ures = apiCall(u, session.sid, &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    QUrl url(ures.value("p").toString());
+    if (url.scheme() == "http")
+        url.setScheme("https");
+    if (url.scheme() != "https" || url.host().isEmpty())
+        return QObject::tr("MEGA sent no upload address.");
+    QByteArray host = url.host().toUtf8();
+    if (url.port() > 0)
+        host += ':' + QByteArray::number(url.port());
+    const QByteArray basePath = url.encodedPath();
+    megaLog(QString("upload started, %1 bytes").arg(size));
+
+    MegaCtr ctr(aesKey, nonce);
+    MegaMac mac(aesKey, nonce);
+    std::string completion;
+    qint64 pos = 0;
+    do {
+        if (*cancel != 0)
+            return QObject::tr("Upload cancelled.");
+        const qint64 end = size > 0 ? megaChunkEnd(pos, size) : 0;
+        QByteArray plain = file.read(end - pos);
+        if (plain.size() != end - pos)
+            return QObject::tr("Reading the file failed.");
+        mac.addChunk(plain.constData(), size_t(plain.size()));
+        std::string enc(size_t(plain.size()), '\0');
+        if (!plain.isEmpty())
+            ctr.process(plain.constData(), size_t(plain.size()), &enc[0]);
+        std::vector<std::string> headers;
+        headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
+        headers.push_back("Content-Type: application/octet-stream");
+        const QByteArray reqPath = basePath + "/" + QByteArray::number(pos);
+        TlsHttpResult r;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            r = tlsHttpRequest("POST", toStd(host), std::string(), toStd(reqPath), headers, enc,
+                               kCaFile, std::string(), std::string(), std::string(), 120000);
+            if (r.error.empty() && r.status == 200)
+                break;
+            megaLog(QString("upload chunk at %1: %2").arg(pos)
+                        .arg(r.error.empty() ? QString("HTTP %1").arg(r.status) : QString::fromUtf8(r.error.c_str())));
+            sleep(1 << attempt);
+        }
+        if (!r.error.empty())
+            return QString::fromUtf8(r.error.c_str());
+        if (r.status != 200)
+            return QObject::tr("Upload failed (HTTP %1).").arg(r.status);
+        const QByteArray answer = toQ(r.body).trimmed();
+        if (!answer.isEmpty()) {
+            bool isNum = false;
+            const int code = answer.toInt(&isNum);
+            if (isNum && code < 0) {
+                megaLog(QString("upload chunk at %1: MEGA error %2").arg(pos).arg(code));
+                return megaErrorText(code);
+            }
+            completion = toStd(answer);
+        }
+        pos = end;
+        *progress = int(pos / 1024);
+    } while (pos < size);
+    file.close();
+    if (completion.empty())
+        return QObject::tr("MEGA did not confirm the upload.");
+
+    const std::string meta = mac.metaMac();
+    std::string key32(32, '\0');
+    const std::string tail = nonce + meta;
+    for (int i = 0; i < 16; ++i)
+        key32[i] = char(aesKey[i] ^ tail[i]);
+    for (int i = 0; i < 16; ++i)
+        key32[16 + i] = tail[i];
+    const std::string encKey = aesEcbEncrypt(toStd(session.masterKey), key32);
+
+    // {"n":"<name>"} with JSON escaping (written by hand so the name stays exact).
+    const QString name = QFileInfo(localPath).fileName();
+    QString esc;
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        if (c == '"' || c == '\\')
+            esc += QString("\\") + c;
+        else if (c.unicode() < 0x20)
+            esc += QString("\\u%1").arg(c.unicode(), 4, 16, QChar('0'));
+        else
+            esc += c;
+    }
+    const QByteArray attrJson = ("{\"n\":\"" + esc + "\"}").toUtf8();
+
+    QVariantMap node;
+    node["h"] = QString::fromLatin1(completion.c_str());
+    node["t"] = 0;
+    node["a"] = QString::fromLatin1(megaEncryptAttr(toStd(attrJson), aesKey).c_str());
+    node["k"] = QString::fromLatin1(b64urlEncode(encKey).c_str());
+    QVariantMap p;
+    p["a"] = "p";
+    p["t"] = targetHandle;
+    p["n"] = QVariantList() << node;
+    const QVariantMap pres = apiCall(p, session.sid, &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const QVariantList created = pres.value("f").toList();
+    if (newHandle && !created.isEmpty())
+        *newHandle = created.first().toMap().value("h").toString();
+    megaLog(QString("upload finished, %1 bytes").arg(size));
     return QString();
 }

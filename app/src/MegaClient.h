@@ -51,6 +51,9 @@ public:
     Q_INVOKABLE void showRubbish();
     Q_INVOKABLE void download(const QString &handle);
     Q_INVOKABLE void cancelDownload();
+    // Uploads a local file into the current folder as a new file (never overwrites).
+    Q_INVOKABLE void upload(const QString &localPath);
+    Q_INVOKABLE bool canUploadHere() const;
 
 Q_SIGNALS:
     void sessionChanged();
@@ -65,6 +68,7 @@ private Q_SLOTS:
     void onLoginDone();
     void onNodesDone();
     void onDownloadDone();
+    void onUploadDone();
     void onProgressTick();
     void onLoginTick();
     void onLogTick();
@@ -93,6 +97,10 @@ private:
     LoginJob *m_loginJob;
     NodesJob *m_nodesJob;
     DownloadJob *m_downloadJob;
+    struct UploadJob { MegaSession session; QString path, target, name, error, handle; qint64 size; QAtomicInt progress, cancel; };
+    UploadJob *m_uploadJob;
+    QFutureWatcher<void> m_uploadWatcher;
+    static void runUpload(UploadJob *job);
     QFutureWatcher<void> m_loginWatcher;
     QFutureWatcher<void> m_nodesWatcher;
     QFutureWatcher<void> m_downloadWatcher;
