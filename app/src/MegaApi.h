@@ -42,5 +42,12 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
 
 // While MEGA's proof of work runs: number of hashes tried so far, else -1.
 int megaHashcashProgress();
+// Level (easiness 0-255) and round number of the current/last check.
+void megaHashcashInfo(int *level, int *round);
+
+// Diagnostic log, newest line first. Never contains secrets or the e-mail.
+void megaLog(const QString &line);
+QString megaLogText();
+int megaLogSerial();
 
 #endif

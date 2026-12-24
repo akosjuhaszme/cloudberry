@@ -4,6 +4,9 @@
 #include "TlsHttp.h"
 
 #include <QFile>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QTime>
 #include <QStringList>
 #include <QUrl>
 #include <QVariantList>
@@ -36,9 +39,43 @@ QString megaErrorText(int code)
     }
 }
 
-static const int kHashcashSeconds = 600;
+static const int kHashcashSeconds = 290; // MEGA's challenge is valid for about 5 minutes
+
+// ---- Log (never holds the password, keys, session id or e-mail) ----
+static QMutex g_logMx;
+static QStringList g_log;
+static QAtomicInt g_logSerial(0);
+
+void megaLog(const QString &line)
+{
+    QMutexLocker lock(&g_logMx);
+    g_log.prepend(QTime::currentTime().toString("hh:mm:ss") + " " + line);
+    while (g_log.size() > 400)
+        g_log.removeLast();
+    g_logSerial.fetchAndAddOrdered(1);
+}
+
+QString megaLogText()
+{
+    QMutexLocker lock(&g_logMx);
+    return g_log.join("\n");
+}
+
+int megaLogSerial()
+{
+    return int(g_logSerial);
+}
+
 volatile int g_hashcashTriesRaw = 0;
 QAtomicInt g_hashcashActive(0);
+volatile int g_hashcashLevel = -1;
+volatile int g_hashcashRound = 0;
+
+void megaHashcashInfo(int *level, int *round)
+{
+    *level = g_hashcashLevel;
+    *round = g_hashcashRound;
+}
 
 int megaHashcashProgress()
 {
@@ -77,21 +114,49 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
     bb::data::JsonDataAccess jda;
     jda.saveToBuffer(QVariant(arr), &body);
     std::string hashcashAnswer;
+    std::string lastToken;
     int hashcashRounds = 0;
+    int lastEasiness = -1;
+    QString path;
     for (int attempt = 0; attempt < 6; ++attempt) {
-        QString path = QString("/cs?id=%1").arg(g_seq.fetchAndAddOrdered(1));
-        if (!sid.isEmpty())
-            path += "&sid=" + sid;
+        // A request answered with a proof of work is resent unchanged (same id),
+        // as MEGA's SDK does; the challenge belongs to that request.
+        if (hashcashAnswer.empty() || path.isEmpty()) {
+            path = QString("/cs?id=%1").arg(g_seq.fetchAndAddOrdered(1));
+            if (!sid.isEmpty())
+                path += "&sid=" + sid;
+        }
         std::vector<std::string> headers;
         headers.push_back("Content-Type: application/json");
         headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
         if (!hashcashAnswer.empty())
             headers.push_back("X-Hashcash: " + hashcashAnswer);
         hashcashAnswer.clear();
+        const QString cmdName = cmd.value("a").toString();
+        megaLog(QString("-> %1 (request %2%3)").arg(cmdName).arg(path.section('=', 1, 1).section('&', 0, 0))
+                    .arg(hashcashAnswer.empty() ? QString() : QString(", with check answer")));
+        QTime clock;
+        clock.start();
         const TlsHttpResult r = tlsHttpRequest("POST", kApiHost, std::string(), toStd(path.toLatin1()),
                                                headers, toStd(body), kCaFile, std::string(),
                                                std::string(), std::string(), 60000);
-        if (r.error.empty() && r.status == 402 && hashcashRounds < 2) {
+        if (!r.error.empty())
+            megaLog(QString("<- %1 network error: %2").arg(cmdName, QString::fromUtf8(r.error.c_str())));
+        else
+            megaLog(QString("<- %1 HTTP %2, %3 bytes, %4 ms").arg(cmdName).arg(r.status).arg(r.body.size()).arg(clock.elapsed()));
+        if (r.error.empty() && r.status == 402 && hashcashRounds >= 2) {
+            int e = -1;
+            std::string t;
+            const bool again = parseHashcash(r.headers, &t, &e);
+            megaLog(QString("402 again after %1 answers: %2").arg(hashcashRounds)
+                        .arg(again ? QString("level %1, token %2...").arg(e).arg(QString::fromLatin1(t.substr(0, 8).c_str())) : QString("no X-Hashcash header")));
+            *netError = QObject::tr("MEGA did not accept the anti-abuse check (command %1, level %2, %3 rounds, %4; same token: %5).")
+                            .arg(cmd.value("a").toString()).arg(lastEasiness).arg(hashcashRounds)
+                            .arg(again ? QObject::tr("new check level %1").arg(e) : QObject::tr("no new check"))
+                            .arg(again && t == lastToken ? "yes" : "no");
+            return QVariant();
+        }
+        if (r.error.empty() && r.status == 402) {
             // MEGA asks for a proof of work before it accepts the command.
             std::string token;
             int easiness = -1;
@@ -99,11 +164,21 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
                 *netError = QObject::tr("MEGA asked for a check (HTTP 402) that CloudBerry could not read.");
                 return QVariant();
             }
+            megaLog(QString("402 check: level %1, token %2...").arg(easiness).arg(QString::fromLatin1(token.substr(0, 8).c_str())));
             ++hashcashRounds;
+            lastEasiness = easiness;
+            lastToken = token;
+            g_hashcashLevel = easiness;
+            g_hashcashRound = hashcashRounds;
             g_hashcashTriesRaw = 0;
             g_hashcashActive = 1;
+            QTime hcClock;
+            hcClock.start();
             const std::string nonce = megaHashcash(token, easiness, kHashcashSeconds, &g_hashcashTriesRaw);
             g_hashcashActive = 0;
+            megaLog(QString("check %1 after %2 tries, %3 s%4").arg(nonce.empty() ? "NOT solved" : "solved")
+                        .arg(g_hashcashTriesRaw).arg(hcClock.elapsed() / 1000)
+                        .arg(nonce.empty() ? QString() : ", answer " + QString::fromLatin1(nonce.c_str())));
             if (nonce.empty()) {
                 *netError = QObject::tr("MEGA's anti-abuse check (level %1) took longer than %2 minutes on the phone; try again later.")
                                 .arg(easiness).arg(kHashcashSeconds / 60);
@@ -132,6 +207,7 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
         bool isNum = false;
         const int code = first.toInt(&isNum);
         if (first.type() != QVariant::Map && first.type() != QVariant::List && isNum && code < 0) {
+            megaLog(QString("<- %1 MEGA error %2").arg(cmd.value("a").toString()).arg(code));
             if (code == -3 || code == -4) { // EAGAIN / ERATELIMIT: back off and retry
                 sleep(1 << attempt);
                 continue;
@@ -160,6 +236,7 @@ QString megaLogin(const QString &email, const QString &password, MegaSession *se
     if (err)
         return megaErrorText(err);
     std::string pwKey, uh;
+    megaLog(QString("account version %1").arg(pre0.value("v").toInt()));
     if (pre0.value("v").toInt() == 2) {
         const std::string derived = megaDeriveV2(pw, b64urlDecode(toStd(pre0.value("s").toString().toLatin1())));
         if (derived.size() != 32)
@@ -191,6 +268,7 @@ QString megaLogin(const QString &email, const QString &password, MegaSession *se
     session->sid = QString::fromLatin1(sid.c_str());
     session->masterKey = toQ(master);
     session->userHandle = res.value("u").toString();
+    megaLog(QString("signed in"));
     return QString();
 }
 
@@ -246,6 +324,7 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes)
         }
         nodes->append(n);
     }
+    megaLog(QString("loaded %1 items").arg(nodes->size()));
     return QString();
 }
 
@@ -340,5 +419,6 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
     QFile::remove(path);
     if (!QFile::rename(path + ".part", path))
         return QObject::tr("Could not rename the downloaded file.");
+    megaLog(QString("download finished, %1 bytes").arg(node.size));
     return QString();
 }

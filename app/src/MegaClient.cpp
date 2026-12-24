@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
 
+include <QCoreApplication>
 #include <QDateTime>
+#include <bb/system/Clipboard>
 #include <QDir>
 #include <QFileInfo>
 #include <QtCore/QtConcurrentRun>
@@ -26,7 +28,11 @@ MegaClient::MegaClient(QObject *parent)
     , m_nodesJob(0)
     , m_downloadJob(0)
     , m_downloading(false)
+    , m_logSerial(-1)
 {
+    connect(&m_logTimer, SIGNAL(timeout()), this, SLOT(onLogTick()));
+    m_logTimer.start(1000);
+    megaLog(QString("CloudBerry %1 started").arg(QCoreApplication::applicationVersion()));
     connect(&m_loginWatcher, SIGNAL(finished()), this, SLOT(onLoginDone()));
     connect(&m_nodesWatcher, SIGNAL(finished()), this, SLOT(onNodesDone()));
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
@@ -57,8 +63,26 @@ void MegaClient::setBusy(bool b)
     emit busyChanged();
 }
 
+void MegaClient::onLogTick()
+{
+    const int serial = megaLogSerial();
+    if (serial != m_logSerial) {
+        m_logSerial = serial;
+        emit logChanged();
+    }
+}
+
+bool MegaClient::copyLog()
+{
+    bb::system::Clipboard clipboard;
+    clipboard.clear();
+    return clipboard.insert("text/plain", megaLogText().toUtf8());
+}
+
 void MegaClient::setStatus(const QString &s)
 {
+    if (!s.isEmpty() && s != m_status && !s.startsWith(tr("MEGA asked for an anti-abuse check")))
+        megaLog("status: " + s);
     m_status = s;
     emit statusChanged();
 }
@@ -309,8 +333,12 @@ void MegaClient::cancelDownload()
 void MegaClient::onLoginTick()
 {
     const int tries = megaHashcashProgress();
-    if (tries >= 0)
-        setStatus(tr("MEGA asked for an anti-abuse check. The phone is solving it, this can take a few minutes… (%1 tries)").arg(tries));
+    if (tries >= 0) {
+        int level = -1, round = 0;
+        megaHashcashInfo(&level, &round);
+        setStatus(tr("MEGA asked for an anti-abuse check (round %1, level %2). The phone is solving it, this can take a few minutes… (%3 tries)")
+                      .arg(round).arg(level).arg(tries));
+    }
 }
 
 void MegaClient::onProgressTick()
