@@ -22,7 +22,7 @@ add_library(mbedtls_bundled STATIC ${MBEDTLS_SOURCES})
 target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVATE "${MBEDTLS_DIR}/library")
 
 qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h)
-add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/MegaApi.cpp src/MegaCrypto.cpp src/TlsHttp.cpp ${MOC_SOURCES})
+add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/MegaApi.cpp src/MegaCrypto.cpp src/DriveSync.cpp src/TlsHttp.cpp ${MOC_SOURCES})
 target_include_directories(cloudberry PRIVATE src)
 target_link_libraries(cloudberry PRIVATE
     bbcascades bbcascadespickers bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)

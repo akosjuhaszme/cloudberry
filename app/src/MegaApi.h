@@ -45,6 +45,10 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
 QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
                    QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle);
 
+// Creates a folder under parentHandle. Returns "" or an error text.
+QString megaCreateFolder(const MegaSession &session, const QString &parentHandle, const QString &name,
+                         QString *newHandle);
+
 // Moves a node into another folder (also used to put items into the Rubbish bin).
 QString megaMove(const MegaSession &session, const QString &handle, const QString &target);
 
