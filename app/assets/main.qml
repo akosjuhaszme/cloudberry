@@ -241,6 +241,16 @@ Page {
                                     onTriggered: fileItem.ListItem.view.actOn("move", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
+                                    title: qsTr("Copy public link")
+                                    enabled: !ListItemData.folder
+                                    onTriggered: fileItem.ListItem.view.actOn("link", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Turn public link off")
+                                    enabled: !ListItemData.folder
+                                    onTriggered: fileItem.ListItem.view.actOn("unlink", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
                                     title: ListItemData.offline ? qsTr("Not always available") : qsTr("Always available")
                                     onTriggered: fileItem.ListItem.view.actOn(ListItemData.offline ? "online" : "offline", fileItem.ListItem.indexPath)
                                 }
@@ -289,6 +299,10 @@ Page {
                     _mega.downloadMany(h);
                 else if (what == "move")
                     _mega.startMove(h);
+                else if (what == "link")
+                    _mega.copyLink(h[0]);
+                else if (what == "unlink")
+                    _mega.removeLink(h[0]);
                 else if (what == "offline")
                     _mega.setOffline(h, true);
                 else if (what == "online")
