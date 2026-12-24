@@ -445,7 +445,7 @@ static QByteArray nameAttrJson(const QString &name)
 // encrypted chunks POSTed to <upload url>/<offset>, CBC-MAC per chunk, then
 // command "p" creates the new file node. Never overwrites or deletes anything.
 QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
-                   QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle)
+                   QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle, const QString &replaces)
 {
     QFile file(localPath);
     if (!file.open(QIODevice::ReadOnly))
@@ -548,6 +548,11 @@ QString megaUpload(const MegaSession &session, const QString &localPath, const Q
     QVariantMap p;
     p["a"] = "p";
     p["t"] = targetHandle;
+    if (!replaces.isEmpty()) {
+        // New version of an existing file; vb:1 keeps the old one as a version.
+        node["ov"] = replaces;
+        p["vb"] = 1;
+    }
     p["n"] = QVariantList() << node;
     const QVariantMap pres = apiCall(p, session.sid, &err, &net).toMap();
     if (!net.isEmpty())
