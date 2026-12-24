@@ -93,6 +93,9 @@ public:
     Q_INVOKABLE void uploadMany(const QVariantList &localPaths);
     Q_INVOKABLE void trashItems(const QVariantList &handles);   // into the Rubbish bin, never permanent
     Q_INVOKABLE void startMove(const QVariantList &handles);
+    // Public link of a file: made on MEGA and copied to the clipboard / turned off again.
+    Q_INVOKABLE void copyLink(const QString &handle);
+    Q_INVOKABLE void removeLink(const QString &handle);
     Q_INVOKABLE void moveHere();
     Q_INVOKABLE void cancelMove();
     // Marks / unmarks items as always available on the phone, then syncs.
@@ -138,7 +141,7 @@ private:
     void saveSession();
     QString uniquePath(const QString &name) const;
     void startNextTransfer();
-    void startOp(const QStringList &handles, const QString &target, const QString &what);
+    void startOp(const QStringList &handles, const QString &target, const QString &what, const MegaNode *node = 0);
     bool isInside(const QString &handle, const QString &ancestor) const;
     QString queuePrefix() const;
 
@@ -179,7 +182,7 @@ private:
     int m_queueTotal, m_queueDone, m_queueFailed;
     QString m_lastError;
     QStringList m_moveSet;
-    struct OpJob { MegaSession session; QStringList handles; QString target, what, error; int done; };
+    struct OpJob { MegaSession session; QStringList handles; QString target, what, error, link; MegaNode node; int done; };
     OpJob *m_opJob;
     QFutureWatcher<void> m_opWatcher;
     static void runOp(OpJob *job);

@@ -766,6 +766,14 @@ void MegaClient::trashItems(const QVariantList &handles)
 void MegaClient::runOp(OpJob *job)
 {
     job->done = 0;
+    if (job->what == "link") {
+        job->error = megaExportLink(job->session, job->node, &job->link);
+        return;
+    }
+    if (job->what == "unlink") {
+        job->error = megaRemoveLink(job->session, job->node.handle);
+        return;
+    }
     for (int i = 0; i < job->handles.size(); ++i) {
         const QString err = megaMove(job->session, job->handles.at(i), job->target);
         if (!err.isEmpty()) {
@@ -776,7 +784,7 @@ void MegaClient::runOp(OpJob *job)
     }
 }
 
-void MegaClient::startOp(const QStringList &handles, const QString &target, const QString &what)
+void MegaClient::startOp(const QStringList &handles, const QString &target, const QString &what, const MegaNode *node)
 {
     if (m_opJob)
         return;
@@ -786,11 +794,30 @@ void MegaClient::startOp(const QStringList &handles, const QString &target, cons
     m_opJob->target = target;
     m_opJob->what = what;
     m_opJob->done = 0;
+    if (node)
+        m_opJob->node = *node;
     setBusy(true);
-    setStatus(what == "trash" ? tr("Moving %1 items to the Rubbish bin…").arg(handles.size())
-                              : tr("Moving %1 items…").arg(handles.size()));
+    if (what == "link" || what == "unlink")
+        setStatus(what == "link" ? tr("Making a link…") : tr("Turning the link off…"));
+    else
+        setStatus(what == "trash" ? tr("Moving %1 items to the Rubbish bin…").arg(handles.size())
+                                  : tr("Moving %1 items…").arg(handles.size()));
     megaLog(QString("%1: %2 items").arg(what).arg(handles.size()));
     m_opWatcher.setFuture(QtConcurrent::run(&MegaClient::runOp, m_opJob));
+}
+
+void MegaClient::copyLink(const QString &handle)
+{
+    if (m_opJob || !m_index.contains(handle) || m_nodes.at(m_index.value(handle)).type != 0)
+        return;
+    startOp(QStringList() << handle, QString(), "link", &m_nodes.at(m_index.value(handle)));
+}
+
+void MegaClient::removeLink(const QString &handle)
+{
+    if (m_opJob || !m_index.contains(handle))
+        return;
+    startOp(QStringList() << handle, QString(), "unlink", &m_nodes.at(m_index.value(handle)));
 }
 
 void MegaClient::onOpDone()
@@ -800,6 +827,20 @@ void MegaClient::onOpDone()
     setBusy(false);
     if (!job)
         return;
+    if (job->what == "link" || job->what == "unlink") {
+        if (!job->error.isEmpty()) {
+            setStatus(job->error);
+        } else if (job->what == "link") {
+            bb::system::Clipboard clipboard;
+            clipboard.clear();
+            clipboard.insert("text/plain", job->link.toUtf8());
+            setStatus(tr("Link copied. Anyone who has it can download \"%1\" until you turn the link off.").arg(job->node.name));
+        } else {
+            setStatus(tr("The link to \"%1\" no longer works.").arg(job->node.name));
+        }
+        delete job;
+        return;
+    }
     if (job->error.isEmpty())
         setStatus(job->what == "trash" ? tr("%1 items moved to the Rubbish bin.").arg(job->done)
                                        : tr("%1 items moved.").arg(job->done));

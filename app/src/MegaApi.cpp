@@ -328,10 +328,12 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes)
                 if (colon < 0 || keys.at(k).left(colon) != session.userHandle)
                     continue;
                 std::string aes, iv;
-                if (megaNodeKey(b64urlDecode(toStd(keys.at(k).mid(colon + 1).toLatin1())), master,
-                                n.type == 0, &aes, &iv)) {
+                const std::string enc = b64urlDecode(toStd(keys.at(k).mid(colon + 1).toLatin1()));
+                if (megaNodeKey(enc, master, n.type == 0, &aes, &iv)) {
                     n.aesKey = toQ(aes);
                     n.iv = toQ(iv);
+                    if (n.type == 0 && enc.size() == 32)
+                        n.linkKey = toQ(aesEcbDecrypt(master, enc));
                 }
                 break;
             }
@@ -599,6 +601,45 @@ QString megaMove(const MegaSession &session, const QString &handle, const QStrin
     if (err)
         return megaErrorText(err);
     megaLog(QString("moved an item (%1)").arg(target == handle ? "?" : "ok"));
+    return QString();
+}
+
+QString megaExportLink(const MegaSession &session, const MegaNode &node, QString *link)
+{
+    if (node.type != 0 || node.linkKey.size() != 32)
+        return QObject::tr("Links can be made for files only.");
+    int err = 0;
+    QString net;
+    QVariantMap l;
+    l["a"] = "l";
+    l["n"] = node.handle;
+    const QVariant res = apiCall(l, session.sid, &err, &net);
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const QString ph = res.toString();
+    if (ph.isEmpty())
+        return QObject::tr("MEGA sent no link.");
+    *link = QString("https://mega.nz/file/%1#%2").arg(ph, QString::fromLatin1(b64urlEncode(toStd(node.linkKey)).c_str()));
+    megaLog("public link made");
+    return QString();
+}
+
+QString megaRemoveLink(const MegaSession &session, const QString &handle)
+{
+    int err = 0;
+    QString net;
+    QVariantMap l;
+    l["a"] = "l";
+    l["n"] = handle;
+    l["d"] = 1;
+    apiCall(l, session.sid, &err, &net);
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    megaLog("public link removed");
     return QString();
 }
 
