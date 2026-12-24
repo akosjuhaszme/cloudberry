@@ -26,6 +26,7 @@ class MegaClient : public QObject
     Q_PROPERTY(QVariantList items READ items NOTIFY folderChanged)
     Q_PROPERTY(bool downloading READ downloading NOTIFY downloadChanged)
     Q_PROPERTY(QString downloadText READ downloadText NOTIFY downloadChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY logChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -39,6 +40,8 @@ public:
     QVariantList items() const { return m_items; }
     bool downloading() const { return m_downloading; }
     QString downloadText() const { return m_downloadText; }
+    QString logText() const { return megaLogText(); }
+    Q_INVOKABLE bool copyLog();
 
     Q_INVOKABLE void login(const QString &email, const QString &password);
     Q_INVOKABLE void logout();
@@ -56,6 +59,7 @@ Q_SIGNALS:
     void folderChanged();
     void downloadChanged();
     void downloaded(const QString &path);
+    void logChanged();
 
 private Q_SLOTS:
     void onLoginDone();
@@ -63,6 +67,7 @@ private Q_SLOTS:
     void onDownloadDone();
     void onProgressTick();
     void onLoginTick();
+    void onLogTick();
 
 private:
     void setBusy(bool b);
@@ -93,6 +98,8 @@ private:
     QFutureWatcher<void> m_downloadWatcher;
     QTimer m_progressTimer;
     QTimer m_loginTimer;
+    QTimer m_logTimer;
+    int m_logSerial;
     bool m_downloading;
     QString m_downloadText;
 

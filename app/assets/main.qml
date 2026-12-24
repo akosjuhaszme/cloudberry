@@ -7,8 +7,26 @@ NavigationPane {
         ComponentDefinition {
             id: aboutPageDefinition
             source: "asset:///AboutPage.qml"
+        },
+        ComponentDefinition {
+            id: logPageDefinition
+            source: "asset:///LogPage.qml"
         }
     ]
+
+    // BB10 application menu (swipe down from the top).
+    Menu.definition: MenuDefinition {
+        helpAction: HelpActionItem {
+            title: qsTr("About")
+            onTriggered: nav.push(aboutPageDefinition.createObject())
+        }
+        actions: [
+            ActionItem {
+                title: qsTr("Log")
+                onTriggered: nav.push(logPageDefinition.createObject())
+            }
+        ]
+    }
 
 Page {
     id: page
@@ -49,9 +67,9 @@ Page {
             onTriggered: _mega.logout()
         },
         ActionItem {
-            title: qsTr("About")
+            title: qsTr("Log")
             ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: nav.push(aboutPageDefinition.createObject())
+            onTriggered: nav.push(logPageDefinition.createObject())
         }
     ]
 
