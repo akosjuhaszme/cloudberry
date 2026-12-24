@@ -33,6 +33,7 @@ MegaClient::MegaClient(QObject *parent)
     , m_queueDone(0)
     , m_queueFailed(0)
     , m_opJob(0)
+    , m_driveJob(0)
     , m_downloading(false)
     , m_logSerial(-1)
 {
@@ -44,6 +45,12 @@ MegaClient::MegaClient(QObject *parent)
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
     connect(&m_uploadWatcher, SIGNAL(finished()), this, SLOT(onUploadDone()));
     connect(&m_opWatcher, SIGNAL(finished()), this, SLOT(onOpDone()));
+    connect(&m_driveWatcher, SIGNAL(finished()), this, SLOT(onDriveDone()));
+    connect(&m_driveTimer, SIGNAL(timeout()), this, SLOT(syncDrive()));
+    connect(&m_driveProgress, SIGNAL(timeout()), this, SLOT(onDriveTick()));
+    m_driveTimer.setInterval(15 * 60 * 1000);
+    m_driveProgress.setInterval(1000);
+    m_offline = m_settings.value("drive/offline").toStringList();
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -156,6 +163,9 @@ void MegaClient::saveSession()
 void MegaClient::logout()
 {
     cancelDownload();
+    if (m_driveJob)
+        m_driveJob->cancel = 1;
+    m_driveTimer.stop();
     m_session = MegaSession();
     m_settings.remove("session/sid");
     m_settings.remove("session/key");
@@ -210,6 +220,9 @@ void MegaClient::onNodesDone()
         m_folder = m_rootHandle;
     setStatus(QString());
     buildItems();
+    // Keep the "always available" copies fresh while the app is open.
+    if (!m_offline.isEmpty() && (!m_lastDriveSync.isValid() || m_lastDriveSync.secsTo(QDateTime::currentDateTime()) > 600))
+        syncDrive();
 }
 
 void MegaClient::buildItems()
@@ -241,6 +254,7 @@ void MegaClient::buildItems()
             item["handle"] = n->handle;
             item["title"] = n->name;
             item["folder"] = n->type == 1;
+            item["offline"] = m_offline.contains(n->handle);
             const QString when = n->timestamp > 0
                 ? QDateTime::fromTime_t(uint(n->timestamp)).toString("yyyy-MM-dd hh:mm") : QString();
             item["description"] = n->type == 1 ? tr("Folder") : sizeText(n->size) + (when.isEmpty() ? QString() : " · " + when);
@@ -657,4 +671,117 @@ void MegaClient::onOpDone()
     delete job;
     emit moveChanged();
     refresh();
+}
+
+// ---- "Always available" drive ----
+
+bool MegaClient::driveRegistered() const
+{
+    return ::driveRegistered();
+}
+
+void MegaClient::setOffline(const QVariantList &handles, bool on)
+{
+    for (int i = 0; i < handles.size(); ++i) {
+        const QString h = handles.at(i).toString();
+        if (on && !m_offline.contains(h) && m_index.contains(h) && m_nodes.at(m_index.value(h)).type <= 1)
+            m_offline << h;
+        else if (!on)
+            m_offline.removeAll(h);
+    }
+    m_settings.setValue("drive/offline", m_offline);
+    m_settings.sync();
+    megaLog(QString("always available: %1 items").arg(m_offline.size()));
+    buildItems();
+    emit driveChanged();
+    if (on) {
+        if (!::driveRegistered())
+            showDrive(true);
+        syncDrive();
+    } else {
+        m_driveStatus = tr("Unmarked. Copies already on the phone stay in the MEGA drive; delete them in the File Manager if you no longer need them.");
+        emit driveChanged();
+    }
+}
+
+QVariantList MegaClient::offlineItems() const
+{
+    QVariantList out;
+    for (int i = 0; i < m_offline.size(); ++i) {
+        QVariantMap item;
+        item["handle"] = m_offline.at(i);
+        if (m_index.contains(m_offline.at(i))) {
+            const MegaNode &n = m_nodes.at(m_index.value(m_offline.at(i)));
+            item["title"] = n.name;
+            item["description"] = n.type == 1 ? tr("Folder and everything in it") : sizeText(n.size);
+        } else {
+            item["title"] = tr("(not found on MEGA)");
+            item["description"] = m_offline.at(i);
+        }
+        out << item;
+    }
+    return out;
+}
+
+void MegaClient::showDrive(bool on)
+{
+    const QString err = on ? ::driveRegister() : ::driveUnregister();
+    if (err.isEmpty())
+        m_driveStatus = on ? tr("The MEGA drive is in the File Manager.") : tr("The MEGA drive was removed from the File Manager (the copies stay on the phone).");
+    else
+        m_driveStatus = err;
+    emit driveChanged();
+}
+
+void MegaClient::runDrive(DriveJob *job)
+{
+    driveRun(job);
+}
+
+void MegaClient::syncDrive()
+{
+    if (m_driveJob || m_session.sid.isEmpty() || m_offline.isEmpty())
+        return;
+    m_driveJob = new DriveJob;
+    m_driveJob->session = m_session;
+    m_driveJob->offline = m_offline;
+    m_driveJob->statePath = QDir::homePath() + "/drive-state.txt";
+    m_driveStatus = tr("Syncing the always available items…");
+    m_driveTimer.start();
+    m_driveProgress.start();
+    emit driveChanged();
+    m_driveWatcher.setFuture(QtConcurrent::run(&MegaClient::runDrive, m_driveJob));
+}
+
+void MegaClient::onDriveTick()
+{
+    if (!m_driveJob)
+        return;
+    const QString name = m_driveJob->currentName();
+    m_driveStatus = name.isEmpty() ? tr("Syncing the always available items…")
+                                   : tr("Syncing: %1 (%2)").arg(name, sizeText(qint64(int(m_driveJob->progress)) * 1024));
+    emit driveChanged();
+}
+
+void MegaClient::onDriveDone()
+{
+    m_driveProgress.stop();
+    DriveJob *job = m_driveJob;
+    m_driveJob = 0;
+    if (!job)
+        return;
+    m_lastDriveSync = QDateTime::currentDateTime();
+    const QString when = m_lastDriveSync.toString("hh:mm");
+    if (!job->error.isEmpty())
+        m_driveStatus = tr("Sync failed at %1: %2").arg(when, job->error);
+    else {
+        m_driveStatus = tr("Synced at %1: %2 downloaded, %3 uploaded").arg(when).arg(job->downloaded).arg(job->uploaded);
+        if (job->failed > 0)
+            m_driveStatus += tr(", %1 failed (%2)").arg(job->failed).arg(job->lastFailure);
+    }
+    const bool uploaded = job->uploaded > 0;
+    delete job;
+    emit driveChanged();
+    if (uploaded)
+        refresh();
 }

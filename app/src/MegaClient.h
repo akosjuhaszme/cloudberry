@@ -3,6 +3,8 @@
 #define MEGACLIENT_H
 
 #include "MegaApi.h"
+#include "DriveSync.h"
+#include <QDateTime>
 
 #include <QFutureWatcher>
 #include <QHash>
@@ -32,6 +34,11 @@ class MegaClient : public QObject
     Q_PROPERTY(int moveCount READ moveCount NOTIFY moveChanged)
     Q_PROPERTY(bool canMoveHere READ canMoveHere NOTIFY moveChanged)
     Q_PROPERTY(bool inRubbish READ inRubbish NOTIFY folderChanged)
+    // "Always available" copies shown as a MEGA drive in the File Manager.
+    Q_PROPERTY(int offlineCount READ offlineCount NOTIFY driveChanged)
+    Q_PROPERTY(bool driveSyncing READ driveSyncing NOTIFY driveChanged)
+    Q_PROPERTY(QString driveStatus READ driveStatus NOTIFY driveChanged)
+    Q_PROPERTY(bool driveRegistered READ driveRegistered NOTIFY driveChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -49,6 +56,10 @@ public:
     int moveCount() const { return m_moveSet.size(); }
     bool canMoveHere() const;
     bool inRubbish() const;
+    int offlineCount() const { return m_offline.size(); }
+    bool driveSyncing() const { return m_driveJob != 0; }
+    QString driveStatus() const { return m_driveStatus; }
+    bool driveRegistered() const;
     Q_INVOKABLE bool copyLog();
 
     Q_INVOKABLE void login(const QString &email, const QString &password);
@@ -69,6 +80,11 @@ public:
     Q_INVOKABLE void startMove(const QVariantList &handles);
     Q_INVOKABLE void moveHere();
     Q_INVOKABLE void cancelMove();
+    // Marks / unmarks items as always available on the phone, then syncs.
+    Q_INVOKABLE void setOffline(const QVariantList &handles, bool on);
+    Q_INVOKABLE void syncDrive();
+    Q_INVOKABLE void showDrive(bool on);   // File Manager entry (root)
+    Q_INVOKABLE QVariantList offlineItems() const;
 
 Q_SIGNALS:
     void sessionChanged();
@@ -79,6 +95,7 @@ Q_SIGNALS:
     void downloaded(const QString &path);
     void logChanged();
     void moveChanged();
+    void driveChanged();
 
 private Q_SLOTS:
     void onLoginDone();
@@ -89,6 +106,8 @@ private Q_SLOTS:
     void onLoginTick();
     void onLogTick();
     void onOpDone();
+    void onDriveDone();
+    void onDriveTick();
 
 private:
     void setBusy(bool b);
@@ -139,6 +158,14 @@ private:
     OpJob *m_opJob;
     QFutureWatcher<void> m_opWatcher;
     static void runOp(OpJob *job);
+    QStringList m_offline;
+    DriveJob *m_driveJob;
+    QFutureWatcher<void> m_driveWatcher;
+    QTimer m_driveTimer;      // sync every 15 min while the app is open
+    QTimer m_driveProgress;
+    QString m_driveStatus;
+    QDateTime m_lastDriveSync;
+    static void runDrive(DriveJob *job);
     QString m_downloadText;
 
     static void runLogin(LoginJob *job);

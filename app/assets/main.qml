@@ -11,6 +11,10 @@ NavigationPane {
             source: "asset:///AboutPage.qml"
         },
         ComponentDefinition {
+            id: drivePageDefinition
+            source: "asset:///DrivePage.qml"
+        },
+        ComponentDefinition {
             id: logPageDefinition
             source: "asset:///LogPage.qml"
         },
@@ -41,6 +45,10 @@ NavigationPane {
             onTriggered: nav.push(aboutPageDefinition.createObject())
         }
         actions: [
+            ActionItem {
+                title: qsTr("MEGA drive")
+                onTriggered: nav.push(drivePageDefinition.createObject())
+            },
             ActionItem {
                 title: qsTr("Log")
                 onTriggered: nav.push(logPageDefinition.createObject())
@@ -154,6 +162,12 @@ Page {
         }
 
         Label {
+            text: _mega.driveStatus
+            visible: _mega.driveSyncing
+            multiline: true
+            textStyle.base: SystemDefaults.TextStyles.SmallText
+        }
+        Label {
             text: _mega.downloadText
             visible: _mega.downloadText != ""
             multiline: true
@@ -181,7 +195,7 @@ Page {
                         id: fileItem
                         title: ListItemData.title
                         description: ListItemData.description
-                        status: ListItemData.folder ? "›" : ""
+                        status: (ListItemData.offline ? "★ " : "") + (ListItemData.folder ? "›" : "")
                         contextActions: [
                             ActionSet {
                                 title: ListItemData.title
@@ -193,6 +207,10 @@ Page {
                                 ActionItem {
                                     title: qsTr("Move")
                                     onTriggered: fileItem.ListItem.view.actOn("move", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: ListItemData.offline ? qsTr("Not always available") : qsTr("Always available")
+                                    onTriggered: fileItem.ListItem.view.actOn(ListItemData.offline ? "online" : "offline", fileItem.ListItem.indexPath)
                                 }
                                 DeleteActionItem {
                                     title: qsTr("Move to Rubbish bin")
@@ -216,6 +234,10 @@ Page {
                         title: qsTr("Move")
                         onTriggered: _mega.startMove(page.selectedHandles())
                     },
+                    ActionItem {
+                        title: qsTr("Always available")
+                        onTriggered: _mega.setOffline(page.selectedHandles(), true)
+                    },
                     DeleteActionItem {
                         title: qsTr("Move to Rubbish bin")
                         onTriggered: page.confirmTrash(page.selectedHandles())
@@ -232,6 +254,10 @@ Page {
                     _mega.downloadMany(h);
                 else if (what == "move")
                     _mega.startMove(h);
+                else if (what == "offline")
+                    _mega.setOffline(h, true);
+                else if (what == "online")
+                    _mega.setOffline(h, false);
                 else
                     page.confirmTrash(h);
             }

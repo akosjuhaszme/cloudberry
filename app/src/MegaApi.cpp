@@ -425,6 +425,22 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
     return QString();
 }
 
+// {"n":"<name>"} with JSON escaping (written by hand so the name stays exact).
+static QByteArray nameAttrJson(const QString &name)
+{
+    QString esc;
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        if (c == '"' || c == '\\')
+            esc += QString("\\") + c;
+        else if (c.unicode() < 0x20)
+            esc += QString("\\u%1").arg(c.unicode(), 4, 16, QChar('0'));
+        else
+            esc += c;
+    }
+    return ("{\"n\":\"" + esc + "\"}").toUtf8();
+}
+
 // Upload as MEGA's SDK / mega.py do: random 128-bit key + 64-bit nonce, AES-CTR
 // encrypted chunks POSTed to <upload url>/<offset>, CBC-MAC per chunk, then
 // command "p" creates the new file node. Never overwrites or deletes anything.
@@ -522,19 +538,7 @@ QString megaUpload(const MegaSession &session, const QString &localPath, const Q
         key32[16 + i] = tail[i];
     const std::string encKey = aesEcbEncrypt(toStd(session.masterKey), key32);
 
-    // {"n":"<name>"} with JSON escaping (written by hand so the name stays exact).
-    const QString name = QFileInfo(localPath).fileName();
-    QString esc;
-    for (int i = 0; i < name.size(); ++i) {
-        const QChar c = name.at(i);
-        if (c == '"' || c == '\\')
-            esc += QString("\\") + c;
-        else if (c.unicode() < 0x20)
-            esc += QString("\\u%1").arg(c.unicode(), 4, 16, QChar('0'));
-        else
-            esc += c;
-    }
-    const QByteArray attrJson = ("{\"n\":\"" + esc + "\"}").toUtf8();
+    const QByteArray attrJson = nameAttrJson(QFileInfo(localPath).fileName());
 
     QVariantMap node;
     node["h"] = QString::fromLatin1(completion.c_str());
@@ -571,5 +575,36 @@ QString megaMove(const MegaSession &session, const QString &handle, const QStrin
     if (err)
         return megaErrorText(err);
     megaLog(QString("moved an item (%1)").arg(target == handle ? "?" : "ok"));
+    return QString();
+}
+
+QString megaCreateFolder(const MegaSession &session, const QString &parentHandle, const QString &name,
+                         QString *newHandle)
+{
+    const std::string key = megaRandom(16);
+    if (key.size() != 16)
+        return QObject::tr("No random numbers available for the folder key.");
+    QVariantMap node;
+    node["h"] = "xxxxxxxx";
+    node["t"] = 1;
+    node["a"] = QString::fromLatin1(megaEncryptAttr(toStd(nameAttrJson(name)), key).c_str());
+    node["k"] = QString::fromLatin1(b64urlEncode(aesEcbEncrypt(toStd(session.masterKey), key)).c_str());
+    QVariantMap p;
+    p["a"] = "p";
+    p["t"] = parentHandle;
+    p["n"] = QVariantList() << node;
+    int err = 0;
+    QString net;
+    const QVariantMap res = apiCall(p, session.sid, &err, &net).toMap();
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    const QVariantList created = res.value("f").toList();
+    if (created.isEmpty())
+        return QObject::tr("MEGA did not create the folder.");
+    if (newHandle)
+        *newHandle = created.first().toMap().value("h").toString();
+    megaLog("folder created");
     return QString();
 }
