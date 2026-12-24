@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
 
-include <QCoreApplication>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <bb/system/Clipboard>
 #include <QDir>
