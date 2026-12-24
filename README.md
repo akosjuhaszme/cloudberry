@@ -10,6 +10,10 @@ Status: **0.4.0 alpha** — sign in to MEGA, browse your Cloud Drive (and Rubbis
 - A Log page (with Copy) helps report problems; it never contains the password, keys, session id or e-mail.
 - Not supported yet: accounts with two-factor authentication, folders shared with you, public links.
 
+<p>
+  <img src="docs/screenshots/cloud-drive.png" width="360" alt="Folders of a MEGA Cloud Drive in CloudBerry">
+</p>
+
 Requires a rooted BlackBerry 10 phone with Development Mode to sideload the unsigned `.bar` from the CI artifact `cloudberry-dev-bar`.
 
 Third-party: Mbed TLS (Apache-2.0, license bundled in the .bar), Mozilla CA root list (MPL-2.0).
