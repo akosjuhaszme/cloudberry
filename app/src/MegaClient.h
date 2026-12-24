@@ -62,6 +62,7 @@ private Q_SLOTS:
     void onNodesDone();
     void onDownloadDone();
     void onProgressTick();
+    void onLoginTick();
 
 private:
     void setBusy(bool b);
@@ -91,6 +92,7 @@ private:
     QFutureWatcher<void> m_nodesWatcher;
     QFutureWatcher<void> m_downloadWatcher;
     QTimer m_progressTimer;
+    QTimer m_loginTimer;
     bool m_downloading;
     QString m_downloadText;
 

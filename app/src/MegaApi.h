@@ -40,4 +40,7 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes);
 QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
                      QAtomicInt *progress, QAtomicInt *cancel);
 
+// While MEGA's proof of work runs: number of hashes tried so far, else -1.
+int megaHashcashProgress();
+
 #endif

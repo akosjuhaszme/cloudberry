@@ -34,6 +34,12 @@ bool megaNodeKey(const std::string &encKey, const std::string &masterKey, bool i
                  std::string *aesKey, std::string *iv8);
 
 // "a" attribute: AES-CBC (zero IV) of "MEGA{json}" padded with zeros. Returns the JSON or "".
+// MEGA's proof of work (HTTP 402 + "X-Hashcash: 1:<easiness>:<time>:<token>").
+// Finds a 4-byte nonce so that SHA-256(nonce || token repeated 262144 times)
+// starts with a 32-bit big-endian value <= the easiness threshold.
+// Returns the nonce in MEGA base64, or "" after maxSeconds. *tries counts hashes.
+std::string megaHashcash(const std::string &tokenB64, int easiness, int maxSeconds, volatile int *tries);
+
 std::string megaDecryptAttr(const std::string &attrB64, const std::string &aesKey);
 
 // Streaming AES-CTR decryption of file data (counter = iv8 + 64-bit block index from 0).
