@@ -93,6 +93,8 @@ public:
     // Marks / unmarks items as always available on the phone, then syncs.
     Q_INVOKABLE void setOffline(const QVariantList &handles, bool on);
     Q_INVOKABLE void syncDrive();
+    // A phone-only file that was on MEGA once (deleted/moved there): upload it again.
+    Q_INVOKABLE void uploadAgain(const QString &name);
     Q_INVOKABLE void showDrive(bool on);   // File Manager entry (root)
     Q_INVOKABLE QVariantList offlineItems() const;
     Q_INVOKABLE void nextBackgroundInterval();  // 30 -> 60 -> off -> 15 -> 30

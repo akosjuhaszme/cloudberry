@@ -128,6 +128,33 @@ QString DriveJob::summary() const
     return s;
 }
 
+static QString drivePath()
+{
+    return QDir::homePath() + "/drive-state.txt";
+}
+
+QSet<QString> driveKnownFiles()
+{
+    QSet<QString> out;
+    const State st = loadState(drivePath());
+    for (State::const_iterator it = st.constBegin(); it != st.constEnd(); ++it)
+        out.insert(it.key());
+    return out;
+}
+
+bool driveForget(const QString &rel)
+{
+    const QByteArray lock = (QDir::homePath() + "/sync.lock").toLocal8Bit();
+    if (!syncLockAcquire(lock.constData()))
+        return false;
+    State st = loadState(drivePath());
+    if (st.remove(rel) > 0)
+        saveState(drivePath(), st);
+    syncLockRelease(lock.constData());
+    megaLog("drive: will upload a phone file again");
+    return true;
+}
+
 void driveRun(DriveJob *job)
 {
     const QByteArray lock = (QDir::homePath() + "/sync.lock").toLocal8Bit();
@@ -462,7 +489,7 @@ DriveJob *driveJobFromSettings(QSettings &settings)
     DriveJob *job = new DriveJob;
     job->session = session;
     job->offline = offline;
-    job->statePath = QDir::homePath() + "/drive-state.txt";
+    job->statePath = drivePath();
     job->camera = camera;
     job->cameraSince = settings.value("camera/since").toLongLong();
     job->cameraStatePath = QDir::homePath() + "/camera-state.txt";
