@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
+#include <bb/cascades/Application>
+#include <QSet>
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -37,6 +39,7 @@ MegaClient::MegaClient(QObject *parent)
     , m_background(new BackgroundTimer(this))
     , m_downloading(false)
     , m_logSerial(-1)
+    , m_tickCount(0)
 {
     connect(&m_logTimer, SIGNAL(timeout()), this, SLOT(onLogTick()));
     m_logTimer.start(1000);
@@ -65,7 +68,21 @@ MegaClient::MegaClient(QObject *parent)
     m_session.sid = m_settings.value("session/sid").toString();
     m_session.masterKey = QByteArray::fromBase64(m_settings.value("session/key").toByteArray());
     m_session.userHandle = m_settings.value("session/user").toString();
+    m_seenBackgroundLast = m_settings.value("background/last").toString();
+    if (bb::cascades::Application::instance())
+        connect(bb::cascades::Application::instance(), SIGNAL(fullscreen()), this, SLOT(onForeground()));
     if (loggedIn())
+        refresh();
+}
+
+// Back from the background: MEGA may have changed (background program, other devices),
+// and the phone folder may have new files waiting for upload.
+void MegaClient::onForeground()
+{
+    if (!loggedIn())
+        return;
+    buildItems();
+    if (!m_lastRefresh.isValid() || m_lastRefresh.secsTo(QDateTime::currentDateTime()) > 30)
         refresh();
 }
 
@@ -84,6 +101,16 @@ void MegaClient::setBusy(bool b)
 
 void MegaClient::onLogTick()
 {
+    // Every 20 s: did the background program run since we last looked? Then reload the list.
+    if (++m_tickCount % 20 == 0 && loggedIn()) {
+        m_settings.sync();
+        const QString last = m_settings.value("background/last").toString();
+        if (last != m_seenBackgroundLast) {
+            m_seenBackgroundLast = last;
+            megaLog("background run seen, reloading the list");
+            refresh();
+        }
+    }
     const int serial = megaLogSerial();
     if (serial != m_logSerial) {
         m_logSerial = serial;
@@ -215,6 +242,7 @@ void MegaClient::onNodesDone()
     }
     m_nodes = job->nodes;
     delete job;
+    m_lastRefresh = QDateTime::currentDateTime();
     m_index.clear();
     m_rootHandle.clear();
     for (int i = 0; i < m_nodes.size(); ++i) {
@@ -267,9 +295,59 @@ void MegaClient::buildItems()
             m_items.append(item);
         }
     }
+    // Files and folders made on the phone's MEGA drive that are not on MEGA yet.
+    const QString local = localFolderPath();
+    if (!local.isEmpty()) {
+        QSet<QString> onMega;
+        for (int l = 0; l < 2; ++l)
+            for (int i = 0; i < lists[l]->size(); ++i)
+                onMega.insert(lists[l]->at(i)->name);
+        const QFileInfoList entries = QDir(local).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                                                                QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+        for (int i = 0; i < entries.size(); ++i) {
+            const QFileInfo &fi = entries.at(i);
+            if (onMega.contains(fi.fileName()) || fi.fileName().endsWith(".part") || fi.fileName().endsWith(".new"))
+                continue;
+            QVariantMap item;
+            item["handle"] = QString();
+            item["pending"] = true;
+            item["title"] = fi.fileName();
+            item["folder"] = fi.isDir();
+            item["offline"] = false;
+            item["description"] = fi.isDir() ? tr("Only on the phone · uploaded at the next sync")
+                                             : tr("Only on the phone · %1 · uploaded at the next sync").arg(sizeText(fi.size()));
+            m_items.append(item);
+        }
+    }
     if (m_items.isEmpty() && !m_busy && m_status.isEmpty())
         setStatus(tr("This folder is empty."));
     emit folderChanged();
+}
+
+// The phone copy of the open folder, if it is (inside) an Always available folder.
+// Same path rule as DriveSync: names under the Cloud Drive, '/' replaced.
+QString MegaClient::localFolderPath() const
+{
+    QStringList parts;
+    bool marked = false;
+    QString h = m_folder;
+    for (int guard = 0; guard < 100 && m_index.contains(h) && h != m_rootHandle; ++guard) {
+        const MegaNode &n = m_nodes.at(m_index.value(h));
+        if (n.type != 1)
+            return QString();
+        if (m_offline.contains(h))
+            marked = true;
+        QString name = n.name;
+        name.replace('/', '_');
+        name.replace(QChar(0), '_');
+        if (name == "." || name == ".." || name.isEmpty())
+            name = "_" + name;
+        parts.prepend(name);
+        h = n.parent;
+    }
+    if (!marked || h != m_rootHandle)
+        return QString();
+    return QString::fromLatin1(kDriveRoot) + "/" + parts.join("/");
 }
 
 QString MegaClient::folderTitle() const
@@ -783,11 +861,9 @@ void MegaClient::onDriveDone()
     const QString when = m_lastDriveSync.toString("hh:mm");
     m_driveStatus = job->error.isEmpty() ? tr("Synced at %1: %2").arg(when, job->summary())
                                          : tr("Sync failed at %1: %2").arg(when, job->error);
-    const bool uploaded = job->uploaded > 0 || job->cameraUploaded > 0;
     delete job;
     emit driveChanged();
-    if (uploaded)
-        refresh();
+    refresh(); // new folders and versions too, not only counted uploads
 }
 
 // ---- Background sync and camera upload ----

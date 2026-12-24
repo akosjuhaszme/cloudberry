@@ -190,6 +190,14 @@ Page {
             }
             listItemComponents: [
                 ListItemComponent {
+                    type: "pending"
+                    StandardListItem {
+                        title: ListItemData.title
+                        description: ListItemData.description
+                        status: "↑"
+                    }
+                },
+                ListItemComponent {
                     type: ""
                     StandardListItem {
                         id: fileItem
@@ -248,6 +256,9 @@ Page {
                 var n = fileList.selectionList().length;
                 fileList.multiSelectHandler.status = n > 0 ? qsTr("%1 selected").arg(n) : qsTr("Select items");
             }
+            function itemType(data, indexPath) {
+                return data.pending ? "pending" : "";
+            }
             function actOn(what, indexPath) {
                 var h = [fileModel.data(indexPath).handle];
                 if (what == "download")
@@ -265,6 +276,10 @@ Page {
                 if (fileList.multiSelectHandler.active)
                     return;
                 var item = fileModel.data(indexPath);
+                if (item.pending) {
+                    _mega.syncDrive(); // upload it now
+                    return;
+                }
                 if (item.folder)
                     _mega.openFolder(item.handle);
                 else
@@ -282,7 +297,8 @@ Page {
         var sel = fileList.selectionList();
         var out = [];
         for (var i = 0; i < sel.length; ++i)
-            out.push(fileModel.data(sel[i]).handle);
+            if (!fileModel.data(sel[i]).pending)
+                out.push(fileModel.data(sel[i]).handle);
         return out;
     }
 
