@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -62,6 +63,12 @@ DriveJob *driveJobFromSettings(QSettings &settings);
 
 static const char *const kCameraDir = "/accounts/1000/shared/camera";
 static const char *const kCameraFolder = "Camera Uploads";
+
+// Phone paths (relative to kDriveRoot) of files that were on MEGA at the last sync.
+// A phone file in this list but not on MEGA was deleted or moved there; sync leaves it alone.
+QSet<QString> driveKnownFiles();
+// Forget such a file so the next sync uploads it again. False if a sync is running.
+bool driveForget(const QString &rel);
 
 // Shows / hides the drive in the File Manager (needs root: /bin/__root).
 // Returns "" or an error text.

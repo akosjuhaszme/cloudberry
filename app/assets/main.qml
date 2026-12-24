@@ -194,7 +194,7 @@ Page {
                     StandardListItem {
                         title: ListItemData.title
                         description: ListItemData.description
-                        status: "↑"
+                        status: ListItemData.gone ? "!" : "↑"
                     }
                 },
                 ListItemComponent {
@@ -277,7 +277,10 @@ Page {
                     return;
                 var item = fileModel.data(indexPath);
                 if (item.pending) {
-                    _mega.syncDrive(); // upload it now
+                    if (item.gone)
+                        _mega.uploadAgain(item.title); // was deleted or moved on MEGA
+                    else
+                        _mega.syncDrive(); // upload it now
                     return;
                 }
                 if (item.folder)

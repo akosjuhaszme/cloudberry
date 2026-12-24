@@ -302,6 +302,8 @@ void MegaClient::buildItems()
         for (int l = 0; l < 2; ++l)
             for (int i = 0; i < lists[l]->size(); ++i)
                 onMega.insert(lists[l]->at(i)->name);
+        const QString relBase = local.mid(QString::fromLatin1(kDriveRoot).size() + 1) + "/";
+        const QSet<QString> known = driveKnownFiles();
         const QFileInfoList entries = QDir(local).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
                                                                 QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
         for (int i = 0; i < entries.size(); ++i) {
@@ -314,8 +316,14 @@ void MegaClient::buildItems()
             item["title"] = fi.fileName();
             item["folder"] = fi.isDir();
             item["offline"] = false;
-            item["description"] = fi.isDir() ? tr("Only on the phone · uploaded at the next sync")
-                                             : tr("Only on the phone · %1 · uploaded at the next sync").arg(sizeText(fi.size()));
+            const bool gone = !fi.isDir() && known.contains(relBase + fi.fileName());
+            item["gone"] = gone;
+            if (fi.isDir())
+                item["description"] = tr("Only on the phone · uploaded at the next sync");
+            else if (gone)
+                item["description"] = tr("Deleted or moved on MEGA · kept on the phone · tap to upload again");
+            else
+                item["description"] = tr("Only on the phone · %1 · uploaded at the next sync").arg(sizeText(fi.size()));
             m_items.append(item);
         }
     }
@@ -838,6 +846,22 @@ void MegaClient::syncDrive()
     m_driveProgress.start();
     emit driveChanged();
     m_driveWatcher.setFuture(QtConcurrent::run(&MegaClient::runDrive, m_driveJob));
+}
+
+void MegaClient::uploadAgain(const QString &name)
+{
+    const QString local = localFolderPath();
+    if (local.isEmpty() || name.contains('/'))
+        return;
+    const QString rel = local.mid(QString::fromLatin1(kDriveRoot).size() + 1) + "/" + name;
+    if (!driveForget(rel)) {
+        m_driveStatus = tr("A sync is running. Try again when it has finished.");
+        setStatus(m_driveStatus);
+        emit driveChanged();
+        return;
+    }
+    setStatus(tr("Uploading \"%1\" again…").arg(name));
+    syncDrive();
 }
 
 void MegaClient::onDriveTick()
