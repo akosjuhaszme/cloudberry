@@ -45,6 +45,9 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
 QString megaUpload(const MegaSession &session, const QString &localPath, const QString &targetHandle,
                    QAtomicInt *progress, QAtomicInt *cancel, QString *newHandle);
 
+// Moves a node into another folder (also used to put items into the Rubbish bin).
+QString megaMove(const MegaSession &session, const QString &handle, const QString &target);
+
 // While MEGA's proof of work runs: number of hashes tried so far, else -1.
 int megaHashcashProgress();
 // Level (easiness 0-255) and round number of the current/last check.

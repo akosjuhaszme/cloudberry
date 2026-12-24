@@ -6,6 +6,7 @@
 
 #include <QFutureWatcher>
 #include <QHash>
+#include <QPair>
 #include <QObject>
 #include <QSettings>
 #include <QStringList>
@@ -27,6 +28,10 @@ class MegaClient : public QObject
     Q_PROPERTY(bool downloading READ downloading NOTIFY downloadChanged)
     Q_PROPERTY(QString downloadText READ downloadText NOTIFY downloadChanged)
     Q_PROPERTY(QString logText READ logText NOTIFY logChanged)
+    // Items picked with "Move", waiting for "Move here".
+    Q_PROPERTY(int moveCount READ moveCount NOTIFY moveChanged)
+    Q_PROPERTY(bool canMoveHere READ canMoveHere NOTIFY moveChanged)
+    Q_PROPERTY(bool inRubbish READ inRubbish NOTIFY folderChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -41,6 +46,9 @@ public:
     bool downloading() const { return m_downloading; }
     QString downloadText() const { return m_downloadText; }
     QString logText() const { return megaLogText(); }
+    int moveCount() const { return m_moveSet.size(); }
+    bool canMoveHere() const;
+    bool inRubbish() const;
     Q_INVOKABLE bool copyLog();
 
     Q_INVOKABLE void login(const QString &email, const QString &password);
@@ -54,6 +62,13 @@ public:
     // Uploads a local file into the current folder as a new file (never overwrites).
     Q_INVOKABLE void upload(const QString &localPath);
     Q_INVOKABLE bool canUploadHere() const;
+    // Several items at once (handles from the list, or local file paths).
+    Q_INVOKABLE void downloadMany(const QVariantList &handles);
+    Q_INVOKABLE void uploadMany(const QVariantList &localPaths);
+    Q_INVOKABLE void trashItems(const QVariantList &handles);   // into the Rubbish bin, never permanent
+    Q_INVOKABLE void startMove(const QVariantList &handles);
+    Q_INVOKABLE void moveHere();
+    Q_INVOKABLE void cancelMove();
 
 Q_SIGNALS:
     void sessionChanged();
@@ -63,6 +78,7 @@ Q_SIGNALS:
     void downloadChanged();
     void downloaded(const QString &path);
     void logChanged();
+    void moveChanged();
 
 private Q_SLOTS:
     void onLoginDone();
@@ -72,6 +88,7 @@ private Q_SLOTS:
     void onProgressTick();
     void onLoginTick();
     void onLogTick();
+    void onOpDone();
 
 private:
     void setBusy(bool b);
@@ -79,6 +96,10 @@ private:
     void buildItems();
     void saveSession();
     QString uniquePath(const QString &name) const;
+    void startNextTransfer();
+    void startOp(const QStringList &handles, const QString &target, const QString &what);
+    bool isInside(const QString &handle, const QString &ancestor) const;
+    QString queuePrefix() const;
 
     QSettings m_settings;
     MegaSession m_session;
@@ -109,6 +130,15 @@ private:
     QTimer m_logTimer;
     int m_logSerial;
     bool m_downloading;
+    QStringList m_downloadQueue;        // node handles
+    QList<QPair<QString, QString> > m_uploadQueue; // local path, target folder
+    int m_queueTotal, m_queueDone, m_queueFailed;
+    QString m_lastError;
+    QStringList m_moveSet;
+    struct OpJob { MegaSession session; QStringList handles; QString target, what, error; int done; };
+    OpJob *m_opJob;
+    QFutureWatcher<void> m_opWatcher;
+    static void runOp(OpJob *job);
     QString m_downloadText;
 
     static void runLogin(LoginJob *job);

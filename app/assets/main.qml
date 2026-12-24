@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import bb.cascades 1.4
 import bb.cascades.pickers 1.0
+import bb.system 1.2
 
 NavigationPane {
     id: nav
@@ -16,8 +17,20 @@ NavigationPane {
         FilePicker {
             id: uploadPicker
             type: FileType.Other
+            mode: FilePickerMode.PickerMultiple
             title: qsTr("Upload to MEGA")
-            onFileSelected: _mega.upload(selectedFiles[0])
+            onFileSelected: _mega.uploadMany(selectedFiles)
+        },
+        SystemDialog {
+            id: trashDialog
+            property variant pending: []
+            title: qsTr("Move to Rubbish bin")
+            confirmButton.label: qsTr("Move")
+            cancelButton.label: qsTr("Cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection)
+                    _mega.trashItems(trashDialog.pending);
+            }
         }
     ]
 
@@ -41,6 +54,21 @@ Page {
         title: _mega.loggedIn ? "CloudBerry · " + _mega.folderTitle : "CloudBerry"
     }
     actions: [
+        ActionItem {
+            title: qsTr("Move here (%1)").arg(_mega.moveCount)
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            enabled: _mega.canMoveHere
+            onTriggered: _mega.moveHere()
+        },
+        ActionItem {
+            title: qsTr("Cancel move")
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            enabled: _mega.moveCount > 0
+            onTriggered: _mega.cancelMove()
+        },
+        MultiSelectActionItem {
+            multiSelectHandler: fileList.multiSelectHandler
+        },
         ActionItem {
             title: qsTr("Up")
             imageSource: "asset:///images/ic_prev.png"
@@ -150,13 +178,66 @@ Page {
                 ListItemComponent {
                     type: ""
                     StandardListItem {
+                        id: fileItem
                         title: ListItemData.title
                         description: ListItemData.description
                         status: ListItemData.folder ? "›" : ""
+                        contextActions: [
+                            ActionSet {
+                                title: ListItemData.title
+                                ActionItem {
+                                    title: qsTr("Download")
+                                    enabled: !ListItemData.folder
+                                    onTriggered: fileItem.ListItem.view.actOn("download", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Move")
+                                    onTriggered: fileItem.ListItem.view.actOn("move", fileItem.ListItem.indexPath)
+                                }
+                                DeleteActionItem {
+                                    title: qsTr("Move to Rubbish bin")
+                                    onTriggered: fileItem.ListItem.view.actOn("trash", fileItem.ListItem.indexPath)
+                                }
+                            }
+                        ]
                     }
                 }
             ]
+            multiSelectAction: MultiSelectActionItem {
+            }
+            multiSelectHandler {
+                status: qsTr("Select items")
+                actions: [
+                    ActionItem {
+                        title: qsTr("Download")
+                        onTriggered: _mega.downloadMany(page.selectedHandles())
+                    },
+                    ActionItem {
+                        title: qsTr("Move")
+                        onTriggered: _mega.startMove(page.selectedHandles())
+                    },
+                    DeleteActionItem {
+                        title: qsTr("Move to Rubbish bin")
+                        onTriggered: page.confirmTrash(page.selectedHandles())
+                    }
+                ]
+            }
+            onSelectionChanged: {
+                var n = fileList.selectionList().length;
+                fileList.multiSelectHandler.status = n > 0 ? qsTr("%1 selected").arg(n) : qsTr("Select items");
+            }
+            function actOn(what, indexPath) {
+                var h = [fileModel.data(indexPath).handle];
+                if (what == "download")
+                    _mega.downloadMany(h);
+                else if (what == "move")
+                    _mega.startMove(h);
+                else
+                    page.confirmTrash(h);
+            }
             onTriggered: {
+                if (fileList.multiSelectHandler.active)
+                    return;
                 var item = fileModel.data(indexPath);
                 if (item.folder)
                     _mega.openFolder(item.handle);
@@ -169,6 +250,26 @@ Page {
     function signIn() {
         _mega.login(emailField.text, passwordField.text);
         passwordField.text = "";
+    }
+
+    function selectedHandles() {
+        var sel = fileList.selectionList();
+        var out = [];
+        for (var i = 0; i < sel.length; ++i)
+            out.push(fileModel.data(sel[i]).handle);
+        return out;
+    }
+
+    function confirmTrash(handles) {
+        if (handles.length == 0)
+            return;
+        if (_mega.inRubbish)
+            return;
+        trashDialog.pending = handles;
+        trashDialog.body = handles.length == 1
+            ? qsTr("Move this item to the MEGA Rubbish bin? You can restore it from there.")
+            : qsTr("Move %1 items to the MEGA Rubbish bin? You can restore them from there.").arg(handles.length);
+        trashDialog.show();
     }
 
     function fillList() {
