@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.1.0</versionNumber>
+    <versionNumber>0.1.1</versionNumber>
     <buildId>1</buildId>
     <author>akosjuhaszme</author>
     <initialWindow>
