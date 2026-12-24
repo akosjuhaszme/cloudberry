@@ -36,6 +36,37 @@ QString megaErrorText(int code)
     }
 }
 
+static const int kHashcashSeconds = 600;
+volatile int g_hashcashTriesRaw = 0;
+QAtomicInt g_hashcashActive(0);
+
+int megaHashcashProgress()
+{
+    return int(g_hashcashActive) ? g_hashcashTriesRaw : -1;
+}
+
+// "X-Hashcash: 1:<easiness>:<timestamp>:<b64 token>" (format from MEGA's SDK).
+static bool parseHashcash(const std::string &headers, std::string *token, int *easiness)
+{
+    const QStringList lines = QString::fromLatin1(headers.c_str()).split("\r\n");
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString line = lines.at(i);
+        if (!line.startsWith("x-hashcash:", Qt::CaseInsensitive))
+            continue;
+        const QStringList parts = line.mid(11).trimmed().split(':');
+        if (parts.size() != 4 || parts.at(0) != "1" || parts.at(3).size() != 64)
+            return false;
+        bool ok = false;
+        const int e = parts.at(1).toInt(&ok);
+        if (!ok || e < 0 || e > 255)
+            return false;
+        *easiness = e;
+        *token = toStd(parts.at(3).toLatin1());
+        return true;
+    }
+    return false;
+}
+
 // One command; returns the command's answer, or an int error code in *err.
 static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QString *netError)
 {
@@ -45,6 +76,8 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
     QByteArray body;
     bb::data::JsonDataAccess jda;
     jda.saveToBuffer(QVariant(arr), &body);
+    std::string hashcashAnswer;
+    int hashcashRounds = 0;
     for (int attempt = 0; attempt < 6; ++attempt) {
         QString path = QString("/cs?id=%1").arg(g_seq.fetchAndAddOrdered(1));
         if (!sid.isEmpty())
@@ -52,9 +85,34 @@ static QVariant apiCall(const QVariantMap &cmd, const QString &sid, int *err, QS
         std::vector<std::string> headers;
         headers.push_back("Content-Type: application/json");
         headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
+        if (!hashcashAnswer.empty())
+            headers.push_back("X-Hashcash: " + hashcashAnswer);
+        hashcashAnswer.clear();
         const TlsHttpResult r = tlsHttpRequest("POST", kApiHost, std::string(), toStd(path.toLatin1()),
                                                headers, toStd(body), kCaFile, std::string(),
                                                std::string(), std::string(), 60000);
+        if (r.error.empty() && r.status == 402 && hashcashRounds < 2) {
+            // MEGA asks for a proof of work before it accepts the command.
+            std::string token;
+            int easiness = -1;
+            if (!parseHashcash(r.headers, &token, &easiness)) {
+                *netError = QObject::tr("MEGA asked for a check (HTTP 402) that CloudBerry could not read.");
+                return QVariant();
+            }
+            ++hashcashRounds;
+            g_hashcashTriesRaw = 0;
+            g_hashcashActive = 1;
+            const std::string nonce = megaHashcash(token, easiness, kHashcashSeconds, &g_hashcashTriesRaw);
+            g_hashcashActive = 0;
+            if (nonce.empty()) {
+                *netError = QObject::tr("MEGA's anti-abuse check (level %1) took longer than %2 minutes on the phone; try again later.")
+                                .arg(easiness).arg(kHashcashSeconds / 60);
+                return QVariant();
+            }
+            hashcashAnswer = "1:" + token + ":" + nonce;
+            --attempt; // the proof of work round does not count as a retry
+            continue;
+        }
         if (!r.error.empty() || r.status != 200) {
             *netError = QString::fromUtf8(r.error.c_str());
             if (netError->isEmpty())

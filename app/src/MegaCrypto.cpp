@@ -5,6 +5,11 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <time.h>
+#include <pthread.h>
+#include <mbedtls/sha256.h>
 
 static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -246,4 +251,117 @@ void MegaCtr::process(const char *in, size_t len, char *out)
 {
     mbedtls_aes_crypt_ctr(&m_aes, len, &m_off, m_nonce, m_stream,
                           (const unsigned char *)in, (unsigned char *)out);
+}
+
+// ---- Hashcash (see MegaCrypto.h; algorithm as in MEGA's open-source SDK) ----
+
+namespace {
+const size_t kHcToken = 48;
+const size_t kHcRepeat = 262144;
+
+struct HcShared {
+    const unsigned char *area;   // 4 nonce bytes + token * kHcRepeat
+    size_t areaSize;
+    uint32_t threshold;
+    volatile int stop;
+    volatile int found;
+    uint32_t nonce;
+    time_t deadline;
+    volatile int *tries;
+    pthread_mutex_t mx;
+};
+
+struct HcWorker {
+    HcShared *sh;
+    uint32_t start, stride;
+};
+
+void *hcRun(void *arg)
+{
+    HcWorker *w = static_cast<HcWorker *>(arg);
+    HcShared *sh = w->sh;
+    unsigned char block[64];
+    memcpy(block + 4, sh->area + 4, 60);
+    unsigned char digest[32];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    for (uint32_t n = w->start; !sh->stop; n += w->stride) {
+        block[0] = (unsigned char)(n >> 24);
+        block[1] = (unsigned char)(n >> 16);
+        block[2] = (unsigned char)(n >> 8);
+        block[3] = (unsigned char)n;
+        mbedtls_sha256_starts(&ctx, 0);
+        mbedtls_sha256_update(&ctx, block, 64);
+        mbedtls_sha256_update(&ctx, sh->area + 64, sh->areaSize - 64);
+        mbedtls_sha256_finish(&ctx, digest);
+        const uint32_t first = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16)
+                             | (uint32_t(digest[2]) << 8) | uint32_t(digest[3]);
+        pthread_mutex_lock(&sh->mx);
+        if (sh->tries)
+            ++*sh->tries;
+        if (first <= sh->threshold && !sh->found) {
+            sh->found = 1;
+            sh->nonce = n;
+            sh->stop = 1;
+        }
+        if (time(0) > sh->deadline)
+            sh->stop = 1;
+        pthread_mutex_unlock(&sh->mx);
+    }
+    mbedtls_sha256_free(&ctx);
+    return 0;
+}
+} // namespace
+
+std::string megaHashcash(const std::string &tokenB64, int easiness, int maxSeconds, volatile int *tries)
+{
+    const std::string token = b64urlDecode(tokenB64);
+    if (token.size() != kHcToken || easiness < 0 || easiness > 255)
+        return std::string();
+    const size_t areaSize = 4 + kHcRepeat * kHcToken;
+    unsigned char *area = static_cast<unsigned char *>(malloc(areaSize));
+    if (!area)
+        return std::string();
+    memset(area, 0, 4);
+    for (size_t i = 0; i < kHcRepeat; ++i)
+        memcpy(area + 4 + i * kHcToken, token.data(), kHcToken);
+
+    HcShared sh;
+    sh.area = area;
+    sh.areaSize = areaSize;
+    sh.threshold = uint32_t((((easiness & 63) << 1) + 1)) << ((easiness >> 6) * 7 + 3);
+    sh.stop = 0;
+    sh.found = 0;
+    sh.nonce = 0;
+    sh.deadline = time(0) + maxSeconds;
+    sh.tries = tries;
+    pthread_mutex_init(&sh.mx, 0);
+
+    const int kWorkers = 4; // the Passport has four cores
+    HcWorker workers[kWorkers];
+    pthread_t threads[kWorkers];
+    int started = 0;
+    for (int i = 0; i < kWorkers; ++i) {
+        workers[i].sh = &sh;
+        workers[i].start = uint32_t(i);
+        workers[i].stride = uint32_t(kWorkers);
+        if (pthread_create(&threads[i], 0, hcRun, &workers[i]) == 0)
+            ++started;
+        else
+            break;
+    }
+    if (started == 0)
+        hcRun(&workers[0]);
+    for (int i = 0; i < started; ++i)
+        pthread_join(threads[i], 0);
+    pthread_mutex_destroy(&sh.mx);
+    free(area);
+    if (!sh.found)
+        return std::string();
+    std::string nonce(4, '\0');
+    nonce[0] = char(sh.nonce >> 24);
+    nonce[1] = char(sh.nonce >> 16);
+    nonce[2] = char(sh.nonce >> 8);
+    nonce[3] = char(sh.nonce);
+    return b64urlEncode(nonce);
 }

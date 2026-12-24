@@ -108,6 +108,7 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
         return false;
     }
     r->status = atoi(head.c_str() + sp + 1);
+    r->headers = head;
 
     bool chunked = false;
     size_t pos = head.find("\r\n");

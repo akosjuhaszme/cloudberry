@@ -32,6 +32,8 @@ MegaClient::MegaClient(QObject *parent)
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
+    connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
+    m_loginTimer.setInterval(1000);
 
     // The session (sid + master key) stays in the app's private settings so the
     // password is never stored; Sign out removes it.
@@ -87,11 +89,13 @@ void MegaClient::login(const QString &email, const QString &password)
     m_settings.setValue("session/email", email.trimmed());
     setBusy(true);
     setStatus(tr("Signing in… (the password key takes a few seconds)"));
+    m_loginTimer.start();
     m_loginWatcher.setFuture(QtConcurrent::run(&MegaClient::runLogin, m_loginJob));
 }
 
 void MegaClient::onLoginDone()
 {
+    m_loginTimer.stop();
     LoginJob *job = m_loginJob;
     m_loginJob = 0;
     setBusy(false);
@@ -300,6 +304,13 @@ void MegaClient::cancelDownload()
 {
     if (m_downloadJob)
         m_downloadJob->cancel = 1;
+}
+
+void MegaClient::onLoginTick()
+{
+    const int tries = megaHashcashProgress();
+    if (tries >= 0)
+        setStatus(tr("MEGA asked for an anti-abuse check. The phone is solving it, this can take a few minutes… (%1 tries)").arg(tries));
 }
 
 void MegaClient::onProgressTick()
