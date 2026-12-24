@@ -148,6 +148,7 @@ Page {
             }
             TextField {
                 id: passwordField
+                visible: !_mega.needCode
                 hintText: qsTr("Password")
                 inputMode: TextFieldInputMode.Password
                 input.submitKey: SubmitKey.Submit
@@ -155,9 +156,32 @@ Page {
             }
             Button {
                 text: qsTr("Sign in")
+                visible: !_mega.needCode
                 horizontalAlignment: HorizontalAlignment.Fill
                 enabled: !_mega.busy
                 onClicked: page.signIn()
+            }
+            TextField {
+                id: codeField
+                visible: _mega.needCode
+                hintText: qsTr("6-digit code from your authenticator app")
+                inputMode: TextFieldInputMode.NumbersAndPunctuation
+                input.submitKey: SubmitKey.Submit
+                input.onSubmitted: page.sendCode()
+            }
+            Button {
+                text: qsTr("Confirm code")
+                visible: _mega.needCode
+                horizontalAlignment: HorizontalAlignment.Fill
+                enabled: !_mega.busy
+                onClicked: page.sendCode()
+            }
+            Button {
+                text: qsTr("Back")
+                visible: _mega.needCode
+                horizontalAlignment: HorizontalAlignment.Fill
+                enabled: !_mega.busy
+                onClicked: _mega.cancelCode()
             }
         }
 
@@ -289,6 +313,11 @@ Page {
                     _mega.download(item.handle);
             }
         }
+    }
+
+    function sendCode() {
+        _mega.loginCode(codeField.text);
+        codeField.text = "";
     }
 
     function signIn() {

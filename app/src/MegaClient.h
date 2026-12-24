@@ -21,6 +21,8 @@ class MegaClient : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool loggedIn READ loggedIn NOTIFY sessionChanged)
+    // Two-factor sign-in: password accepted, waiting for the 6-digit code.
+    Q_PROPERTY(bool needCode READ needCode NOTIFY sessionChanged)
     Q_PROPERTY(QString email READ email NOTIFY sessionChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
@@ -73,6 +75,9 @@ public:
     Q_INVOKABLE bool copyLog();
 
     Q_INVOKABLE void login(const QString &email, const QString &password);
+    Q_INVOKABLE void loginCode(const QString &code);
+    Q_INVOKABLE void cancelCode();
+    bool needCode() const { return !m_mfaUh.isEmpty(); }
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void openFolder(const QString &handle);
@@ -148,7 +153,10 @@ private:
     QString m_status;
 
     // Running jobs (one of each at a time).
-    struct LoginJob { QString email, password, error; MegaSession session; };
+    struct LoginJob { QString email, password, code, error; MegaSession session; QByteArray pwKey, uh; int apiError; LoginJob() : apiError(0) {} };
+    QString m_mfaEmail;
+    QByteArray m_mfaPwKey, m_mfaUh; // derived from the password, kept only until the code is entered
+    void wipeMfa();
     struct NodesJob { MegaSession session; QList<MegaNode> nodes; QString error; };
     struct DownloadJob { MegaSession session; MegaNode node; QString path, error; QAtomicInt progress, cancel; };
     LoginJob *m_loginJob;

@@ -135,7 +135,7 @@ void MegaClient::setStatus(const QString &s)
 
 void MegaClient::runLogin(LoginJob *job)
 {
-    job->error = megaLogin(job->email, job->password, &job->session);
+    job->error = megaLogin(job->email, job->password, &job->session, job->code, &job->pwKey, &job->uh, &job->apiError);
     job->password.fill(QChar(' '));
 }
 
@@ -156,11 +156,43 @@ void MegaClient::login(const QString &email, const QString &password)
     m_loginJob = new LoginJob;
     m_loginJob->email = email.trimmed();
     m_loginJob->password = password;
+    wipeMfa();
     m_settings.setValue("session/email", email.trimmed());
     setBusy(true);
     setStatus(tr("Signing in… (the password key takes a few seconds)"));
     m_loginTimer.start();
     m_loginWatcher.setFuture(QtConcurrent::run(&MegaClient::runLogin, m_loginJob));
+}
+
+void MegaClient::loginCode(const QString &code)
+{
+    if (m_loginJob || m_mfaUh.isEmpty() || code.trimmed().isEmpty())
+        return;
+    m_loginJob = new LoginJob;
+    m_loginJob->email = m_mfaEmail;
+    m_loginJob->code = code;
+    m_loginJob->pwKey = m_mfaPwKey;
+    m_loginJob->uh = m_mfaUh;
+    setBusy(true);
+    setStatus(tr("Checking the code…"));
+    m_loginTimer.start();
+    m_loginWatcher.setFuture(QtConcurrent::run(&MegaClient::runLogin, m_loginJob));
+}
+
+void MegaClient::wipeMfa()
+{
+    m_mfaPwKey.fill('\0');
+    m_mfaUh.fill('\0');
+    m_mfaPwKey.clear();
+    m_mfaUh.clear();
+    m_mfaEmail.clear();
+}
+
+void MegaClient::cancelCode()
+{
+    wipeMfa();
+    setStatus(QString());
+    emit sessionChanged();
 }
 
 void MegaClient::onLoginDone()
@@ -172,12 +204,25 @@ void MegaClient::onLoginDone()
     if (!job)
         return;
     if (!job->error.isEmpty()) {
+        if (job->apiError == -26 && !job->uh.isEmpty()) {
+            m_mfaEmail = job->email;
+            m_mfaPwKey = job->pwKey;
+            m_mfaUh = job->uh;
+        } else if (job->apiError != 0 && job->apiError != -26) {
+            wipeMfa();
+        }
+        job->pwKey.fill('\0');
+        job->uh.fill('\0');
         setStatus(job->error);
         delete job;
+        emit sessionChanged();
         return;
     }
     m_session = job->session;
+    job->pwKey.fill('\0');
+    job->uh.fill('\0');
     delete job;
+    wipeMfa();
     saveSession();
     emit sessionChanged();
     refresh();

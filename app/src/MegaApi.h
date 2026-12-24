@@ -32,7 +32,10 @@ struct MegaNode {
 QString megaErrorText(int code);
 
 // Logs in with e-mail and password. Returns "" or an error text.
-QString megaLogin(const QString &email, const QString &password, MegaSession *session);
+// Two-factor accounts: the first try ends with *apiError = -26 (code needed); keep *pwKey and *uh
+// (derived from the password, which can then be forgotten) and call again with the 6-digit code.
+QString megaLogin(const QString &email, const QString &password, MegaSession *session,
+                  const QString &mfaCode = QString(), QByteArray *pwKey = 0, QByteArray *uh = 0, int *apiError = 0);
 // Fetches the whole node tree of the account. Returns "" or an error text.
 QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes);
 // Downloads and decrypts one file into path (written to path + ".part" first).
