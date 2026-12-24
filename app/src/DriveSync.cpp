@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "DriveSync.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
