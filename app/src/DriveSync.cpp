@@ -119,6 +119,8 @@ QString DriveJob::summary() const
     QString s = QObject::tr("%1 downloaded, %2 uploaded").arg(downloaded).arg(uploaded);
     if (camera)
         s += QObject::tr(", %1 camera pictures").arg(cameraUploaded);
+    if (conflicts > 0)
+        s += QObject::tr(", %1 changed on both sides (both copies kept)").arg(conflicts);
     if (tooBig > 0)
         s += QObject::tr(", %1 large files left for the open app").arg(tooBig);
     if (failed > 0)
@@ -204,15 +206,60 @@ static void driveSync(DriveJob *job, const QList<MegaNode> &nodes)
         const QString local = root.filePath(rel);
         const bool known = st.contains(rel);
         const bool exists = QFileInfo(local).exists();
+        const bool localEdited = exists && known && !sameLocal(st.value(rel), local);
+        const bool remoteChanged = known && st.value(rel).handle != n.handle;
         bool fetch = false;
         if (!exists && !known)
             fetch = true;                                   // new on MEGA
         else if (!exists && known)
             ++job->skipped;                                 // deleted on the phone: leave it
-        else if (exists && known && st.value(rel).handle != n.handle && sameLocal(st.value(rel), local))
+        else if (exists && known && remoteChanged && !localEdited)
             fetch = true;                                   // changed on MEGA, phone copy untouched
         else if (exists && !known) {
             st.insert(rel, localEntry(local, n.handle));    // already there (e.g. copied by hand)
+        } else if (localEdited) {
+            if (job->maxBytes > 0 && QFileInfo(local).size() > job->maxBytes) {
+                ++job->tooBig;
+                continue;
+            }
+            QString uploadPath = local;
+            if (remoteChanged) {
+                // Changed on both sides: keep both. The phone's copy gets a new
+                // name and is uploaded as a separate file; MEGA's copy is
+                // downloaded under the original name.
+                const QFileInfo fi(local);
+                const QString stamp = QDateTime::currentDateTime().toString("yyyy-MM-dd hhmm");
+                const QString base = fi.completeBaseName() + QString(" (phone %1)").arg(stamp);
+                uploadPath = fi.dir().filePath(fi.suffix().isEmpty() ? base : base + "." + fi.suffix());
+                if (!QFile::rename(local, uploadPath)) {
+                    ++job->failed;
+                    job->lastFailure = n.name + ": " + QObject::tr("could not keep the phone's copy");
+                    continue;
+                }
+                ++job->conflicts;
+            }
+            job->setCurrent(QFileInfo(uploadPath).fileName());
+            job->progress = 0;
+            QString handle;
+            // Same file on both sides: a new MEGA version (the old one is kept
+            // as a version). Conflict: a separate new file next to it.
+            const QString err = megaUpload(job->session, uploadPath, n.parent, &job->progress, &job->cancel,
+                                           &handle, remoteChanged ? QString() : n.handle);
+            if (!err.isEmpty()) {
+                ++job->failed;
+                job->lastFailure = QFileInfo(uploadPath).fileName() + ": " + err;
+                continue;
+            }
+            ++job->uploaded;
+            if (remoteChanged) {
+                const QString crel = rel.left(rel.lastIndexOf('/') + 1) + QFileInfo(uploadPath).fileName();
+                st.insert(crel, localEntry(uploadPath, handle));
+                fetch = true; // now bring MEGA's version under the original name
+            } else {
+                st.insert(rel, localEntry(local, handle));
+                saveState(job->statePath, st);
+                continue;
+            }
         }
         if (!fetch)
             continue;

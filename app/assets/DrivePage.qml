@@ -21,7 +21,7 @@ Page {
         rightPadding: ui.du(2)
         topPadding: ui.du(2)
         Label {
-            text: qsTr("Mark folders or files as “Always available” (hold an item, or select several). They are copied to the phone and appear in the File Manager under MEGA, also offline. New files you put into a marked folder on the phone are uploaded. Nothing is deleted on either side.")
+            text: qsTr("Mark folders or files as “Always available” (hold an item, or select several). They are copied to the phone and appear in the File Manager under MEGA, also offline. New files you put into a marked folder on the phone are uploaded, and files you edit on the phone go up as a new MEGA version. If a file changed on both sides, both copies are kept. Nothing is deleted on either side.")
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SmallText
         }

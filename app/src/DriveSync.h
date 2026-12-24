@@ -19,7 +19,8 @@
 //   downloaded; a file that changed on MEGA is downloaded again if the phone
 //   copy was not edited since the last sync.
 // - phone -> MEGA: new files (and new subfolders) inside a marked folder are
-//   uploaded. Edits of existing files on the phone are not uploaded yet.
+//   uploaded; an edited file is uploaded as a new MEGA version (the old one
+//   stays as a version). Changed on both sides: both copies are kept.
 // - A file deleted on one side is not deleted on the other, and not copied back.
 
 static const char *const kDriveRoot = "/accounts/1000/shared/misc/MEGA";
@@ -38,14 +39,14 @@ struct DriveJob {
     QAtomicInt cancel;
     // results
     QString error;
-    int downloaded, uploaded, skipped, failed, cameraUploaded, tooBig;
+    int downloaded, uploaded, skipped, failed, cameraUploaded, tooBig, conflicts;
     QString lastFailure;
     QMutex mutex;            // guards current
     QString current;         // file being transferred (written by the worker)
     void setCurrent(const QString &c) { QMutexLocker l(&mutex); current = c; }
     QString currentName() { QMutexLocker l(&mutex); return current; }
     DriveJob() : camera(false), cameraSince(0), maxBytes(0), downloaded(0), uploaded(0), skipped(0), failed(0),
-                 cameraUploaded(0), tooBig(0) {}
+                 cameraUploaded(0), tooBig(0), conflicts(0) {}
     QString summary() const;
 };
 
