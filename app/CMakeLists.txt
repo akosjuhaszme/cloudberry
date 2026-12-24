@@ -21,8 +21,19 @@ file(GLOB MBEDTLS_SOURCES "${MBEDTLS_DIR}/library/*.c")
 add_library(mbedtls_bundled STATIC ${MBEDTLS_SOURCES})
 target_include_directories(mbedtls_bundled PUBLIC "${MBEDTLS_DIR}/include" PRIVATE "${MBEDTLS_DIR}/library")
 
-qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h)
-add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/MegaApi.cpp src/MegaCrypto.cpp src/DriveSync.cpp src/TlsHttp.cpp ${MOC_SOURCES})
+# Shared by the app and its background program.
+add_library(cloudcore STATIC src/MegaApi.cpp src/MegaCrypto.cpp src/DriveSync.cpp src/TlsHttp.cpp src/SyncLock.cpp)
+target_include_directories(cloudcore PUBLIC src)
+target_link_libraries(cloudcore PUBLIC mbedtls_bundled)
+
+qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h src/BackgroundTimer.h)
+add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/BackgroundTimer.cpp ${MOC_SOURCES})
 target_include_directories(cloudberry PRIVATE src)
-target_link_libraries(cloudberry PRIVATE
-    bbcascades bbcascadespickers bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork mbedtls_bundled socket QtCore)
+target_link_libraries(cloudberry PRIVATE cloudcore
+    bbcascades bbcascadespickers bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
+
+qt4_wrap_cpp(HEADLESS_MOC src/HeadlessRunner.h)
+add_executable(cloudberry-headless src/headless.cpp src/HeadlessRunner.cpp ${HEADLESS_MOC})
+target_include_directories(cloudberry-headless PRIVATE src)
+target_link_libraries(cloudberry-headless PRIVATE cloudcore
+    bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)

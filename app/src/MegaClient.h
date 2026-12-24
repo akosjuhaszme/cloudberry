@@ -4,6 +4,7 @@
 
 #include "MegaApi.h"
 #include "DriveSync.h"
+#include "BackgroundTimer.h"
 #include <QDateTime>
 
 #include <QFutureWatcher>
@@ -39,6 +40,11 @@ class MegaClient : public QObject
     Q_PROPERTY(bool driveSyncing READ driveSyncing NOTIFY driveChanged)
     Q_PROPERTY(QString driveStatus READ driveStatus NOTIFY driveChanged)
     Q_PROPERTY(bool driveRegistered READ driveRegistered NOTIFY driveChanged)
+    // New camera pictures go to "Camera Uploads" on MEGA.
+    Q_PROPERTY(bool cameraUpload READ cameraUpload WRITE setCameraUpload NOTIFY driveChanged)
+    // Minutes between background syncs (0 = off) and the last background result.
+    Q_PROPERTY(int backgroundMinutes READ backgroundMinutes NOTIFY driveChanged)
+    Q_PROPERTY(QString backgroundLast READ backgroundLast NOTIFY driveChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -60,6 +66,10 @@ public:
     bool driveSyncing() const { return m_driveJob != 0; }
     QString driveStatus() const { return m_driveStatus; }
     bool driveRegistered() const;
+    bool cameraUpload() const;
+    void setCameraUpload(bool on);
+    int backgroundMinutes() const;
+    QString backgroundLast() const;
     Q_INVOKABLE bool copyLog();
 
     Q_INVOKABLE void login(const QString &email, const QString &password);
@@ -85,6 +95,8 @@ public:
     Q_INVOKABLE void syncDrive();
     Q_INVOKABLE void showDrive(bool on);   // File Manager entry (root)
     Q_INVOKABLE QVariantList offlineItems() const;
+    Q_INVOKABLE void nextBackgroundInterval();  // 30 -> 60 -> off -> 15 -> 30
+    Q_INVOKABLE void tryBackgroundNow();
 
 Q_SIGNALS:
     void sessionChanged();
@@ -108,6 +120,8 @@ private Q_SLOTS:
     void onOpDone();
     void onDriveDone();
     void onDriveTick();
+    void onBackgroundMessage(const QString &line);
+    void updateBackground();
 
 private:
     void setBusy(bool b);
@@ -166,6 +180,7 @@ private:
     QString m_driveStatus;
     QDateTime m_lastDriveSync;
     static void runDrive(DriveJob *job);
+    BackgroundTimer *m_background;
     QString m_downloadText;
 
     static void runLogin(LoginJob *job);
