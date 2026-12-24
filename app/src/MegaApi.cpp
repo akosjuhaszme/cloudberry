@@ -42,23 +42,24 @@ QString megaErrorText(int code)
 static const int kHashcashSeconds = 290; // MEGA's challenge is valid for about 5 minutes
 
 // ---- Log (never holds the password, keys, session id or e-mail) ----
-static QMutex g_logMx;
-static QStringList g_log;
+// Heap objects without destructors: the BB10 toolchain cannot register static destructors (__dso_handle).
+static QMutex *const g_logMx = new QMutex;
+static QStringList *const g_log = new QStringList;
 static QAtomicInt g_logSerial(0);
 
 void megaLog(const QString &line)
 {
-    QMutexLocker lock(&g_logMx);
-    g_log.prepend(QTime::currentTime().toString("hh:mm:ss") + " " + line);
-    while (g_log.size() > 400)
-        g_log.removeLast();
+    QMutexLocker lock(g_logMx);
+    g_log->prepend(QTime::currentTime().toString("hh:mm:ss") + " " + line);
+    while (g_log->size() > 400)
+        g_log->removeLast();
     g_logSerial.fetchAndAddOrdered(1);
 }
 
 QString megaLogText()
 {
-    QMutexLocker lock(&g_logMx);
-    return g_log.join("\n");
+    QMutexLocker lock(g_logMx);
+    return g_log->join("\n");
 }
 
 int megaLogSerial()
