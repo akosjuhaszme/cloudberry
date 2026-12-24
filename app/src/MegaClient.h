@@ -117,6 +117,7 @@ private Q_SLOTS:
     void onProgressTick();
     void onLoginTick();
     void onLogTick();
+    void onForeground();
     void onOpDone();
     void onDriveDone();
     void onDriveTick();
@@ -179,6 +180,10 @@ private:
     QTimer m_driveProgress;
     QString m_driveStatus;
     QDateTime m_lastDriveSync;
+    QDateTime m_lastRefresh;
+    QString m_seenBackgroundLast; // refresh the list when the background program reports a run
+    int m_tickCount;
+    QString localFolderPath() const; // phone copy of the open folder if it is Always available
     static void runDrive(DriveJob *job);
     BackgroundTimer *m_background;
     QString m_downloadText;
