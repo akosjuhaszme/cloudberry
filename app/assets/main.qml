@@ -61,6 +61,16 @@ Page {
     titleBar: TitleBar {
         title: _mega.loggedIn ? "CloudBerry · " + _mega.folderTitle : "CloudBerry"
     }
+    // The letters of the phone's own apps. They do not fire while a text field has focus.
+    shortcuts: [
+        Shortcut { key: "t"; onTriggered: fileList.scrollToPosition(ScrollPosition.Beginning, ScrollAnimation.Smooth) },
+        Shortcut { key: "b"; onTriggered: fileList.scrollToPosition(ScrollPosition.End, ScrollAnimation.Smooth) },
+        // C: add files, U: up one folder, R: refresh, M: the MEGA drive page.
+        Shortcut { key: "c"; onTriggered: if (_mega.loggedIn && !_mega.downloading) page.pickUpload() },
+        Shortcut { key: "u"; onTriggered: if (_mega.loggedIn && _mega.canGoUp) _mega.goUp() },
+        Shortcut { key: "r"; onTriggered: if (_mega.loggedIn && !_mega.busy) _mega.refresh() },
+        Shortcut { key: "m"; onTriggered: nav.push(drivePageDefinition.createObject()) }
+    ]
     actions: [
         ActionItem {
             title: qsTr("Move here (%1)").arg(_mega.moveCount)
@@ -89,12 +99,7 @@ Page {
             imageSource: "asset:///images/ic_upload.png"
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: _mega.loggedIn && !_mega.downloading
-            onTriggered: {
-                if (_mega.canUploadHere())
-                    uploadPicker.open();
-                else
-                    _mega.upload("");
-            }
+            onTriggered: page.pickUpload()
         },
         ActionItem {
             title: qsTr("Refresh")
@@ -185,6 +190,30 @@ Page {
             }
         }
 
+        // Files from another app's Share menu: open the right folder first, then upload.
+        Container {
+            visible: _mega.sharedText != ""
+            Label {
+                text: !_mega.loggedIn ? qsTr("Shared with CloudBerry: %1. Sign in to upload.").arg(_mega.sharedText)
+                    : (_mega.canUpload ? qsTr("Upload %1 into “%2”? You can open another folder first.").arg(_mega.sharedText).arg(_mega.folderTitle)
+                                       : qsTr("Shared with CloudBerry: %1. Open a folder in your Cloud Drive to upload.").arg(_mega.sharedText))
+                multiline: true
+            }
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                Button {
+                    text: qsTr("Upload here")
+                    enabled: _mega.loggedIn && _mega.canUpload
+                    onClicked: _mega.uploadShared()
+                }
+                Button {
+                    text: qsTr("Cancel")
+                    onClicked: _mega.dropShared()
+                }
+            }
+        }
         Label {
             text: _mega.driveStatus
             visible: _mega.driveSyncing
@@ -196,6 +225,11 @@ Page {
             visible: _mega.downloadText != ""
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SubtitleText
+        }
+        Button {
+            text: qsTr("Open the downloaded file")
+            visible: _mega.canOpenLast
+            onClicked: _mega.openLast()
         }
         Label {
             text: _mega.status
@@ -244,6 +278,11 @@ Page {
                                     title: qsTr("Copy public link")
                                     enabled: !ListItemData.folder
                                     onTriggered: fileItem.ListItem.view.actOn("link", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Share public link")
+                                    enabled: !ListItemData.folder
+                                    onTriggered: fileItem.ListItem.view.actOn("share", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
                                     title: qsTr("Turn public link off")
@@ -301,6 +340,8 @@ Page {
                     _mega.startMove(h);
                 else if (what == "link")
                     _mega.copyLink(h[0]);
+                else if (what == "share")
+                    _mega.shareLink(h[0]);
                 else if (what == "unlink")
                     _mega.removeLink(h[0]);
                 else if (what == "offline")
@@ -327,6 +368,13 @@ Page {
                     _mega.download(item.handle);
             }
         }
+    }
+
+    function pickUpload() {
+        if (_mega.canUploadHere())
+            uploadPicker.open();
+        else
+            _mega.upload(""); // says why not
     }
 
     function sendCode() {

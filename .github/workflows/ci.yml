@@ -64,7 +64,7 @@ jobs:
           docker run --rm --network none -v "$PWD/app:/app" -w /app --entrypoint /bin/bash "$NDK_IMAGE" -c '
             . /root/bbndk/bbndk-env_10_3_1_995.sh
             blackberry-nativepackager -package build/com.github.akosjuhaszme.cloudberry.bar -devMode bar-descriptor.xml -configuration Device-CMake'
-      - name: Check that the background program is in the package
+      - name: Check that the background program and the Share target are in the package
         run: |
           python3 - <<'EOF'
           import glob, zipfile
@@ -73,6 +73,7 @@ jobs:
           lines = [l for l in manifest.split('\n') if not l.startswith('Archive-Asset')]
           print('\n'.join(lines))
           assert any(l.startswith('Entry-Point:') and 'cloudberry-headless' in l for l in lines), 'no entry point for the background program'
+          assert any(l.startswith('Invoke-Target-Filter:') and 'bb.action.SHARE' in l for l in lines), 'not in the Share menu'
           EOF
       - uses: actions/upload-artifact@v4
         with:

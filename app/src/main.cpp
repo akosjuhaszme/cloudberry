@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
+#include "MegaApi.h"
 #include "MegaClient.h"
 #include "TlsHttp.h"
 
+#include <QDeclarativeError>
 #include <QTextCodec>
+#include <bb/cascades/AbstractCover>
 #include <bb/cascades/AbstractPane>
 #include <bb/cascades/Application>
 #include <bb/cascades/QmlDocument>
@@ -23,5 +26,16 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     qml->setContextProperty("_mega", &mega);
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
+    // Active Frame on the home screen: transfers and the last sync.
+    QmlDocument *coverQml = QmlDocument::create("asset:///cover.qml").parent(&app);
+    coverQml->setContextProperty("_mega", &mega);
+    AbstractCover *cover = coverQml->hasErrors() ? 0 : coverQml->createRootObject<AbstractCover>();
+    if (cover)
+        Application::instance()->setCover(cover);
+    else // the system then shows a small picture of the app itself
+        megaLog("home screen frame: could not be created");
+    const QList<QDeclarativeError> errors = coverQml->errors();
+    for (int i = 0; i < errors.size(); ++i)
+        megaLog("home screen frame: " + errors.at(i).toString());
     return Application::exec();
 }

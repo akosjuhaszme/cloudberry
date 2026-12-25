@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
 #include <bb/cascades/Application>
+#include <bb/cascades/Invocation>
+#include <bb/cascades/InvokeQuery>
+#include <bb/data/JsonDataAccess>
+#include <bb/system/InvokeManager>
+#include <bb/system/InvokeRequest>
+#include <bb/system/InvokeTargetReply>
 #include <QSet>
 
 #include <QCoreApplication>
@@ -37,6 +43,8 @@ MegaClient::MegaClient(QObject *parent)
     , m_opJob(0)
     , m_driveJob(0)
     , m_background(new BackgroundTimer(this))
+    , m_invoke(new bb::system::InvokeManager(this))
+    , m_shareLink(false)
     , m_downloading(false)
     , m_logSerial(-1)
     , m_tickCount(0)
@@ -56,6 +64,9 @@ MegaClient::MegaClient(QObject *parent)
     m_driveProgress.setInterval(1000);
     m_offline = m_settings.value("drive/offline").toStringList();
     connect(m_background, SIGNAL(message(QString)), this, SLOT(onBackgroundMessage(QString)));
+    // The request that started the app arrives here too, once the event loop runs.
+    connect(m_invoke, SIGNAL(invoked(const bb::system::InvokeRequest &)),
+            this, SLOT(onInvoked(const bb::system::InvokeRequest &)));
     // The system only takes timer requests from the app in the foreground.
     QTimer::singleShot(3000, this, SLOT(updateBackground()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
@@ -671,6 +682,7 @@ void MegaClient::onDownloadDone()
     ++m_queueDone;
     if (job->error.isEmpty()) {
         m_downloadText = tr("Saved to Downloads: %1").arg(QFileInfo(job->path).fileName());
+        m_lastDownload = job->path;
         emit downloaded(job->path);
     } else {
         ++m_queueFailed;
@@ -810,6 +822,15 @@ void MegaClient::copyLink(const QString &handle)
 {
     if (m_opJob || !m_index.contains(handle) || m_nodes.at(m_index.value(handle)).type != 0)
         return;
+    m_shareLink = false;
+    startOp(QStringList() << handle, QString(), "link", &m_nodes.at(m_index.value(handle)));
+}
+
+void MegaClient::shareLink(const QString &handle)
+{
+    if (m_opJob || !m_index.contains(handle) || m_nodes.at(m_index.value(handle)).type != 0)
+        return;
+    m_shareLink = true;
     startOp(QStringList() << handle, QString(), "link", &m_nodes.at(m_index.value(handle)));
 }
 
@@ -830,11 +851,18 @@ void MegaClient::onOpDone()
     if (job->what == "link" || job->what == "unlink") {
         if (!job->error.isEmpty()) {
             setStatus(job->error);
-        } else if (job->what == "link") {
+        } else if (job->what == "link" && !m_shareLink) {
             bb::system::Clipboard clipboard;
             clipboard.clear();
             clipboard.insert("text/plain", job->link.toUtf8());
             setStatus(tr("Link copied. Anyone who has it can download \"%1\" until you turn the link off.").arg(job->node.name));
+        } else if (job->what == "link") {
+            setStatus(tr("Anyone who has the link can download \"%1\" until you turn the link off.").arg(job->node.name));
+            bb::cascades::Invocation *share = bb::cascades::Invocation::create(
+                bb::cascades::InvokeQuery::create().parent(this).mimeType("text/plain").data(job->link.toUtf8()));
+            share->setParent(this);
+            connect(share, SIGNAL(armed()), this, SLOT(onShareArmed()));
+            connect(share, SIGNAL(finished()), share, SLOT(deleteLater()));
         } else {
             setStatus(tr("The link to \"%1\" no longer works.").arg(job->node.name));
         }
@@ -849,6 +877,96 @@ void MegaClient::onOpDone()
     delete job;
     emit moveChanged();
     refresh();
+}
+
+void MegaClient::onShareArmed()
+{
+    bb::cascades::Invocation *share = qobject_cast<bb::cascades::Invocation *>(sender());
+    if (share)
+        share->trigger("bb.action.SHARE");
+}
+
+// ---- Files from and to other apps ----
+
+void MegaClient::onInvoked(const bb::system::InvokeRequest &request)
+{
+    if (request.action() != "bb.action.SHARE")
+        return;
+    QStringList paths;
+    if (request.mimeType().startsWith("filelist/")) {
+        // Several files: a JSON list, each item with its uri.
+        bb::data::JsonDataAccess json;
+        const QVariantList list = json.loadFromBuffer(request.data()).toList();
+        for (int i = 0; i < list.size(); ++i) {
+            const QVariant &item = list.at(i);
+            const QString uri = item.type() == QVariant::Map ? item.toMap().value("uri").toString() : item.toString();
+            paths << (uri.startsWith("file://") ? QUrl::fromPercentEncoding(uri.mid(7).toUtf8()) : uri);
+        }
+    } else {
+        paths << request.uri().toLocalFile();
+    }
+    int added = 0;
+    for (int i = 0; i < paths.size(); ++i) {
+        if (paths.at(i).isEmpty() || !QFileInfo(paths.at(i)).isFile())
+            continue;
+        ++added;
+        if (!m_shared.contains(paths.at(i)))
+            m_shared << paths.at(i);
+    }
+    megaLog(QString("share menu: %1, %2 of %3 files usable").arg(request.mimeType()).arg(added).arg(paths.size()));
+    if (added == 0)
+        setStatus(tr("The other app sent nothing that CloudBerry can upload."));
+    emit sharedChanged();
+}
+
+QString MegaClient::sharedText() const
+{
+    if (m_shared.isEmpty())
+        return QString();
+    return m_shared.size() == 1 ? QFileInfo(m_shared.first()).fileName() : tr("%1 files").arg(m_shared.size());
+}
+
+void MegaClient::uploadShared()
+{
+    if (m_shared.isEmpty() || !canUploadHere())
+        return;
+    QVariantList paths;
+    for (int i = 0; i < m_shared.size(); ++i)
+        paths << m_shared.at(i);
+    dropShared();
+    uploadMany(paths);
+}
+
+void MegaClient::dropShared()
+{
+    m_shared.clear();
+    emit sharedChanged();
+}
+
+void MegaClient::openLast()
+{
+    if (m_lastDownload.isEmpty())
+        return;
+    bb::system::InvokeRequest request;
+    request.setAction("bb.action.OPEN");
+    request.setUri(QUrl::fromLocalFile(m_lastDownload)); // the system finds the type and the app
+    bb::system::InvokeTargetReply *reply = m_invoke->invoke(request);
+    if (reply) {
+        reply->setParent(this);
+        connect(reply, SIGNAL(finished()), this, SLOT(onOpenAnswered()));
+    }
+}
+
+void MegaClient::onOpenAnswered()
+{
+    bb::system::InvokeTargetReply *reply = qobject_cast<bb::system::InvokeTargetReply *>(sender());
+    if (!reply)
+        return;
+    if (reply->error() != bb::system::InvokeReplyError::None) {
+        megaLog(QString("open file: error %1").arg(int(reply->error())));
+        setStatus(tr("No app on the phone opens this file. It is in Downloads."));
+    }
+    reply->deleteLater();
 }
 
 // ---- "Always available" drive ----
