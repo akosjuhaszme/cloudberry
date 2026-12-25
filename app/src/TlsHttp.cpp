@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 #include "TlsHttp.h"
 
+#include <errno.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -16,6 +23,9 @@
 #include <psa/crypto.h>
 
 namespace {
+
+const int kConnectTimeout = 15000; // ms
+const int kSendTimeout = 30; // s
 
 std::string mbedErr(const char *what, int code)
 {
@@ -120,6 +130,13 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
         pos = next;
     }
     if (!chunked) {
+        size_t he = 0;
+        long long bodyLen = -1;
+        bool ch = false;
+        if (headerInfo(raw, &he, &bodyLen, &ch) && bodyLen >= 0 && (long long)body.size() < bodyLen) {
+            r->error = "truncated answer";
+            return false;
+        }
         r->body = body;
         return true;
     }
@@ -127,13 +144,15 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     size_t p = 0;
     for (;;) {
         const size_t eol = body.find("\r\n", p);
-        if (eol == std::string::npos)
-            break;
+        if (eol == std::string::npos) { // the closing "0" chunk never came
+            r->error = "truncated chunked answer";
+            return false;
+        }
         const unsigned long len = strtoul(body.c_str() + p, 0, 16);
         p = eol + 2;
         if (len == 0)
             break;
-        if (p + len > body.size()) {
+        if (len > body.size() - p) {
             r->error = "truncated chunked answer";
             return false;
         }
@@ -142,6 +161,56 @@ bool parseResponse(const std::string &raw, TlsHttpResult *r)
     }
     r->body = out;
     return true;
+}
+
+// mbedtls_net_connect() waits as long as the system likes, which can be minutes
+// while the phone has no proper network.
+int connectWithin(mbedtls_net_context *net, const char *host, const char *port, int timeoutMs)
+{
+    signal(SIGPIPE, SIG_IGN); // as mbedtls_net_connect() does
+    struct addrinfo hints, *list = 0;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    if (getaddrinfo(host, port, &hints, &list) != 0)
+        return MBEDTLS_ERR_NET_UNKNOWN_HOST;
+    int ret = MBEDTLS_ERR_NET_UNKNOWN_HOST;
+    for (struct addrinfo *a = list; a && timeoutMs > 0; a = a->ai_next) {
+        // Leave half of the time for the next address (IPv6 without a route, for example).
+        const int wait = a->ai_next ? timeoutMs / 2 : timeoutMs;
+        net->fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (net->fd < 0) {
+            ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+            continue;
+        }
+        ret = MBEDTLS_ERR_NET_CONNECT_FAILED;
+        if (mbedtls_net_set_nonblock(net) == 0) {
+            bool connected = connect(net->fd, a->ai_addr, a->ai_addrlen) == 0;
+            if (!connected && errno == EINPROGRESS) {
+                int error = 0;
+                socklen_t size = sizeof error;
+                const int ready = mbedtls_net_poll(net, MBEDTLS_NET_POLL_WRITE, uint32_t(wait));
+                if (ready == 0)
+                    ret = MBEDTLS_ERR_SSL_TIMEOUT;
+                connected = ready > 0 && getsockopt(net->fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
+            }
+            if (connected && mbedtls_net_set_block(net) == 0) {
+                struct timeval tv; // a dead connection must not block a write for ever
+                tv.tv_sec = kSendTimeout;
+                tv.tv_usec = 0;
+                setsockopt(net->fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&tv), sizeof tv);
+                ret = 0;
+                break;
+            }
+        }
+        close(net->fd);
+        net->fd = -1;
+        if (ret == MBEDTLS_ERR_SSL_TIMEOUT)
+            timeoutMs -= wait;
+    }
+    freeaddrinfo(list);
+    return ret;
 }
 
 // A fatal alert from the server during/just after the handshake usually means it
@@ -267,7 +336,7 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
             ret = mbedtls_x509_crt_parse_file(&ca, extraCaFile.c_str());
             if (ret != 0) { r.error = mbedErr("extra CA file", ret); break; }
         }
-        ret = mbedtls_net_connect(&net, name.c_str(), port.c_str(), MBEDTLS_NET_PROTO_TCP);
+        ret = connectWithin(&net, name.c_str(), port.c_str(), timeoutMs > 0 && timeoutMs < kConnectTimeout ? timeoutMs : kConnectTimeout);
         if (ret != 0) { r.error = mbedErr("connect", ret); break; }
         ret = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
                                           MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
