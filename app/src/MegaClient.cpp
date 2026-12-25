@@ -281,6 +281,32 @@ void MegaClient::refresh()
     m_nodesWatcher.setFuture(QtConcurrent::run(&MegaClient::runNodes, m_nodesJob));
 }
 
+// 0 = name, 1 = newest first, 2 = largest first. Ties and folders (no size) go by name.
+static bool sortsBefore(const MegaNode *a, const MegaNode *b, int mode)
+{
+    if (mode == 1 && a->timestamp != b->timestamp)
+        return a->timestamp > b->timestamp;
+    if (mode == 2 && a->type == 0 && b->type == 0 && a->size != b->size)
+        return a->size > b->size;
+    return QString::localeAwareCompare(a->name, b->name) < 0;
+}
+
+QString MegaClient::sortText() const
+{
+    const int mode = m_settings.value("list/sort", 0).toInt();
+    if (mode == 1)
+        return tr("Sort: Newest first");
+    if (mode == 2)
+        return tr("Sort: Largest first");
+    return tr("Sort: Name");
+}
+
+void MegaClient::nextSort()
+{
+    m_settings.setValue("list/sort", (m_settings.value("list/sort", 0).toInt() + 1) % 3);
+    buildItems();
+}
+
 void MegaClient::onNodesDone()
 {
     NodesJob *job = m_nodesJob;
@@ -327,12 +353,13 @@ void MegaClient::buildItems()
         else if (n.type == 0)
             files << &n;
     }
-    // Names in alphabetical order, folders first (simple insertion sort, lists are small).
+    // Folders first, then files, each in the chosen order (simple insertion sort, lists are small).
+    const int mode = m_settings.value("list/sort", 0).toInt();
     QList<const MegaNode *> *lists[2] = { &folders, &files };
     for (int l = 0; l < 2; ++l) {
         QList<const MegaNode *> &v = *lists[l];
         for (int i = 1; i < v.size(); ++i)
-            for (int j = i; j > 0 && QString::localeAwareCompare(v.at(j - 1)->name, v.at(j)->name) > 0; --j)
+            for (int j = i; j > 0 && sortsBefore(v.at(j), v.at(j - 1), mode); --j)
                 v.swap(j - 1, j);
     }
     m_items.clear();

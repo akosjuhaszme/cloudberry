@@ -109,6 +109,11 @@ Page {
             onTriggered: _mega.refresh()
         },
         ActionItem {
+            title: _mega.sortText
+            enabled: _mega.loggedIn
+            onTriggered: _mega.nextSort()
+        },
+        ActionItem {
             title: qsTr("Cancel transfer")
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.downloading
