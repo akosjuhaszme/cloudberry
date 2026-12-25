@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.7.0</versionNumber>
+    <versionNumber>0.8.0</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
@@ -33,6 +33,24 @@
         <filter>
             <action>bb.action.system.TIMER_FIRED</action>
             <mime-type>application/vnd.blackberry.system.event.TIMER_FIRED</mime-type>
+        </filter>
+    </invoke-target>
+    <!-- The phone's Share menu (Pictures, File Manager, ...): files to upload.
+         MegaClient::onInvoked() takes them. -->
+    <invoke-target id="com.github.akosjuhaszme.cloudberry">
+        <invoke-target-type>application</invoke-target-type>
+        <invoke-target-name>CloudBerry</invoke-target-name>
+        <entry-point-id>CloudBerryUi</entry-point-id>
+        <filter>
+            <action>bb.action.SHARE</action>
+            <mime-type>*</mime-type>
+            <property var="uris" value="file://"/>
+        </filter>
+        <!-- Several files at once: the data is a list of file uris. -->
+        <filter>
+            <action>bb.action.SHARE</action>
+            <mime-type>filelist/*</mime-type>
+            <property var="uris" value="list://"/>
         </filter>
     </invoke-target>
     <icon>

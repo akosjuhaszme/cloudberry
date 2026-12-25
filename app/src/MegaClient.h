@@ -16,6 +16,8 @@
 #include <QTimer>
 #include <QVariantList>
 
+namespace bb { namespace system { class InvokeManager; class InvokeRequest; } }
+
 // QML-facing MEGA client: sign in, browse folders, download files (read-only alpha).
 class MegaClient : public QObject
 {
@@ -47,6 +49,11 @@ class MegaClient : public QObject
     // Minutes between background syncs (0 = off) and the last background result.
     Q_PROPERTY(int backgroundMinutes READ backgroundMinutes NOTIFY driveChanged)
     Q_PROPERTY(QString backgroundLast READ backgroundLast NOTIFY driveChanged)
+    // Files another app handed over through the Share menu, waiting for a folder.
+    Q_PROPERTY(QString sharedText READ sharedText NOTIFY sharedChanged)
+    Q_PROPERTY(bool canUpload READ canUploadHere NOTIFY folderChanged)
+    // The last downloaded file can be opened in the phone's own viewer.
+    Q_PROPERTY(bool canOpenLast READ canOpenLast NOTIFY downloadChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -74,6 +81,12 @@ public:
     QString backgroundLast() const;
     Q_INVOKABLE bool copyLog();
 
+    QString sharedText() const;
+    Q_INVOKABLE void uploadShared();   // into the open folder
+    Q_INVOKABLE void dropShared();
+    bool canOpenLast() const { return !m_lastDownload.isEmpty() && !m_downloading; }
+    Q_INVOKABLE void openLast();
+
     Q_INVOKABLE void login(const QString &email, const QString &password);
     Q_INVOKABLE void loginCode(const QString &code);
     Q_INVOKABLE void cancelCode();
@@ -95,6 +108,7 @@ public:
     Q_INVOKABLE void startMove(const QVariantList &handles);
     // Public link of a file: made on MEGA and copied to the clipboard / turned off again.
     Q_INVOKABLE void copyLink(const QString &handle);
+    Q_INVOKABLE void shareLink(const QString &handle);  // the same, then the phone's Share menu
     Q_INVOKABLE void removeLink(const QString &handle);
     Q_INVOKABLE void moveHere();
     Q_INVOKABLE void cancelMove();
@@ -118,6 +132,7 @@ Q_SIGNALS:
     void logChanged();
     void moveChanged();
     void driveChanged();
+    void sharedChanged();
 
 private Q_SLOTS:
     void onLoginDone();
@@ -133,6 +148,9 @@ private Q_SLOTS:
     void onDriveTick();
     void onBackgroundMessage(const QString &line);
     void updateBackground();
+    void onInvoked(const bb::system::InvokeRequest &request);
+    void onShareArmed();
+    void onOpenAnswered();
 
 private:
     void setBusy(bool b);
@@ -199,6 +217,10 @@ private:
     QString localFolderPath() const; // phone copy of the open folder if it is Always available
     static void runDrive(DriveJob *job);
     BackgroundTimer *m_background;
+    bb::system::InvokeManager *m_invoke;
+    QStringList m_shared;      // local paths from the Share menu
+    QString m_lastDownload;
+    bool m_shareLink;          // the link being made goes to the Share menu
     QString m_downloadText;
 
     static void runLogin(LoginJob *job);
