@@ -5,7 +5,8 @@
     <versionNumber>0.8.0</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
-    <buildId>1</buildId>
+    <buildId>2</buildId>
+    <description>Client for MEGA cloud storage: browse, download, upload, share links, keep folders available offline and upload camera pictures. Alpha version. Requires a rooted phone with Development Mode. Unofficial: not affiliated with MEGA.</description>
     <author>akosjuhaszme</author>
     <initialWindow>
         <systemChrome>none</systemChrome>
