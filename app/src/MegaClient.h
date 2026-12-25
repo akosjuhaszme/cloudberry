@@ -54,6 +54,7 @@ class MegaClient : public QObject
     Q_PROPERTY(bool canUpload READ canUploadHere NOTIFY folderChanged)
     // The last downloaded file can be opened in the phone's own viewer.
     Q_PROPERTY(bool canOpenLast READ canOpenLast NOTIFY downloadChanged)
+    Q_PROPERTY(QString sortText READ sortText NOTIFY folderChanged)
 
 public:
     explicit MegaClient(QObject *parent = 0);
@@ -65,6 +66,8 @@ public:
     QString folderTitle() const;
     bool canGoUp() const;
     QVariantList items() const { return m_items; }
+    QString sortText() const;
+    Q_INVOKABLE void nextSort();   // Name -> Newest first -> Largest first -> Name
     bool downloading() const { return m_downloading; }
     QString downloadText() const { return m_downloadText; }
     QString logText() const { return megaLogText(); }
