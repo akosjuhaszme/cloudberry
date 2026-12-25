@@ -4,6 +4,7 @@
 
 #include "DriveSync.h"
 
+#include <QDateTime>
 #include <QFutureWatcher>
 #include <QObject>
 
@@ -18,13 +19,17 @@ public:
 private slots:
     void start();
     void onDone();
-    void onStop();
+    void onTick();
     void onTooLong();
 
 private:
     void finish(const QString &line);
     DriveJob *m_job;
     QFutureWatcher<void> m_watcher;
+    QDateTime m_lastTick;
+    int m_ran;       // seconds of running time, pauses not counted
+    int m_pauses;
+    bool m_restart;  // start a fresh sync when the current one has stopped
 };
 
 #endif

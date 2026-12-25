@@ -8,16 +8,24 @@
 #include <QtCore/QtConcurrentRun>
 #include <unistd.h>
 
-static const int kStopSeconds = 70;   // ask the transfer to stop
+static const int kStopSeconds = 70;   // ask the transfer to stop (running time)
 static const int kKillSeconds = 85;   // a connection that hangs cannot be interrupted
+static const int kTick = 2;           // seconds
+static const int kPause = 30;         // a longer gap between two ticks: the phone had stopped this program
+static const int kMaxPauses = 5;
 
+// While the phone sleeps it may stop this program in the middle of a sync until the
+// next start of the timer, which then only wakes this process. Wall-clock limits would
+// then end it at once and both runs would be lost, so only running time is counted,
+// and a sync that was paused is stopped and started again with fresh connections.
 HeadlessRunner::HeadlessRunner(QObject *parent)
-    : QObject(parent), m_job(0)
+    : QObject(parent), m_job(0), m_lastTick(QDateTime::currentDateTime()), m_ran(0), m_pauses(0), m_restart(false)
 {
     connect(&m_watcher, SIGNAL(finished()), this, SLOT(onDone()));
     QTimer::singleShot(0, this, SLOT(start()));
-    QTimer::singleShot(kStopSeconds * 1000, this, SLOT(onStop()));
-    QTimer::singleShot(kKillSeconds * 1000, this, SLOT(onTooLong()));
+    QTimer *tick = new QTimer(this);
+    connect(tick, SIGNAL(timeout()), this, SLOT(onTick()));
+    tick->start(kTick * 1000);
 }
 
 static void runJob(DriveJob *job)
@@ -37,15 +45,41 @@ void HeadlessRunner::start()
     m_watcher.setFuture(QtConcurrent::run(&runJob, m_job));
 }
 
-void HeadlessRunner::onStop()
+void HeadlessRunner::onTick()
 {
-    if (m_job)
+    const QDateTime now = QDateTime::currentDateTime();
+    const int gap = m_lastTick.secsTo(now);
+    m_lastTick = now;
+    if ((gap > kPause || gap < 0) && m_pauses < kMaxPauses) {
+        ++m_pauses;
+        m_ran = 0; // the fresh sync gets the whole time again
+        megaLog(QString("background: the phone paused this sync for %1 min, starting it again").arg(gap / 60));
+        if (m_job && m_watcher.isRunning()) {
+            m_job->cancel = 1; // its connections are most likely dead
+            m_restart = true;
+        }
+        return;
+    }
+    m_ran += kTick;
+    if (m_ran >= kStopSeconds && m_job)
         m_job->cancel = 1;
+    if (m_ran >= kKillSeconds)
+        onTooLong();
 }
 
 void HeadlessRunner::onDone()
 {
-    finish(m_job ? m_job->summary() : QString());
+    if (m_restart) {
+        m_restart = false;
+        delete m_job;
+        m_job = 0;
+        QTimer::singleShot(3000, this, SLOT(start())); // the phone may still be connecting
+        return;
+    }
+    QString line = m_job ? m_job->summary() : QString();
+    if (m_pauses > 0)
+        line += QObject::tr(" (started again after the phone paused it)");
+    finish(line);
 }
 
 void HeadlessRunner::finish(const QString &line)
