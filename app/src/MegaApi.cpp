@@ -340,7 +340,8 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes)
             if (!n.aesKey.isEmpty()) {
                 const std::string json = megaDecryptAttr(toStd(m.value("a").toString().toLatin1()), toStd(n.aesKey));
                 bb::data::JsonDataAccess jda;
-                n.name = jda.loadFromBuffer(toQ(json)).toMap().value("n").toString();
+                n.attrJson = toQ(json);
+                n.name = jda.loadFromBuffer(n.attrJson).toMap().value("n").toString();
             }
             if (n.name.isEmpty())
                 n.name = QObject::tr("(encrypted name)");
@@ -623,6 +624,36 @@ QString megaExportLink(const MegaSession &session, const MegaNode &node, QString
         return QObject::tr("MEGA sent no link.");
     *link = QString("https://mega.nz/file/%1#%2").arg(ph, QString::fromLatin1(b64urlEncode(toStd(node.linkKey)).c_str()));
     megaLog("public link made");
+    return QString();
+}
+
+QString megaRename(const MegaSession &session, const MegaNode &node, const QString &name)
+{
+    if (node.aesKey.size() != 16 || node.attrJson.isEmpty())
+        return QObject::tr("This item's name cannot be read, so it cannot be renamed.");
+    bb::data::JsonDataAccess jda;
+    QVariantMap attrs = jda.loadFromBuffer(node.attrJson).toMap();
+    if (attrs.isEmpty())
+        return QObject::tr("This item's name cannot be read, so it cannot be renamed.");
+    attrs["n"] = name;
+    QByteArray json;
+    jda.saveToBuffer(attrs, &json);
+    // Raw line breaks can only be formatting here (inside strings they are escaped).
+    json.replace('\n', QByteArray()).replace('\r', QByteArray());
+    if (jda.hasError() || json.isEmpty())
+        return QObject::tr("The new name could not be written.");
+    QVariantMap a;
+    a["a"] = "a";
+    a["n"] = node.handle;
+    a["at"] = QString::fromLatin1(megaEncryptAttr(toStd(json), toStd(node.aesKey)).c_str());
+    int err = 0;
+    QString net;
+    apiCall(a, session.sid, &err, &net);
+    if (!net.isEmpty())
+        return net;
+    if (err)
+        return megaErrorText(err);
+    megaLog("renamed an item");
     return QString();
 }
 

@@ -26,6 +26,7 @@ struct MegaNode {
     QByteArray aesKey;    // 16 bytes (empty if the key could not be decrypted)
     QByteArray iv;        // 8 bytes, files only
     QByteArray linkKey;   // files: the full 32-byte key that goes after '#' in a public link
+    QByteArray attrJson;  // decrypted attributes, e.g. {"n":"name","c":"..."}; kept so a rename keeps the rest
     MegaNode() : type(0), size(0), timestamp(0) {}
 };
 
@@ -58,6 +59,8 @@ QString megaCreateFolder(const MegaSession &session, const QString &parentHandle
 QString megaMove(const MegaSession &session, const QString &handle, const QString &target);
 // Public link of a file ("https://mega.nz/file/<id>#<key>"); anyone with the link can download it.
 QString megaExportLink(const MegaSession &session, const MegaNode &node, QString *link);
+// Gives a file or folder a new name; its other attributes are kept.
+QString megaRename(const MegaSession &session, const MegaNode &node, const QString &name);
 // Turns a file's public link off again.
 QString megaRemoveLink(const MegaSession &session, const QString &handle);
 

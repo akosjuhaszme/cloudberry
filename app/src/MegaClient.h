@@ -114,6 +114,7 @@ public:
     Q_INVOKABLE void shareLink(const QString &handle);  // the same, then the phone's Share menu
     Q_INVOKABLE void removeLink(const QString &handle);
     Q_INVOKABLE QString newFolder(const QString &name); // in the open folder; "" or why not
+    Q_INVOKABLE QString renameItem(const QString &handle, const QString &name); // "" or why not
     Q_INVOKABLE void moveHere();
     Q_INVOKABLE void cancelMove();
     // Marks / unmarks items as always available on the phone, then syncs.

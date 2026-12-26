@@ -44,6 +44,23 @@ NavigationPane {
         SystemToast {
             id: folderToast
         },
+        SystemPrompt {
+            id: renamePrompt
+            property string handle: ""
+            title: qsTr("Rename")
+            inputField.emptyText: qsTr("New name")
+            confirmButton.label: qsTr("Rename")
+            cancelButton.label: qsTr("Cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection) {
+                    var why = _mega.renameItem(renamePrompt.handle, renamePrompt.inputFieldTextEntry());
+                    if (why != "") {
+                        folderToast.body = why;
+                        folderToast.show();
+                    }
+                }
+            }
+        },
         SystemDialog {
             id: trashDialog
             property variant pending: []
@@ -317,6 +334,11 @@ Page {
                                     onTriggered: fileItem.ListItem.view.actOn("share", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
+                                    title: qsTr("Rename")
+                                    enabled: !ListItemData.pending
+                                    onTriggered: fileItem.ListItem.view.actOn("rename", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
                                     title: qsTr("Turn public link off")
                                     enabled: !ListItemData.folder
                                     onTriggered: fileItem.ListItem.view.actOn("unlink", fileItem.ListItem.indexPath)
@@ -376,7 +398,11 @@ Page {
                     _mega.shareLink(h[0]);
                 else if (what == "unlink")
                     _mega.removeLink(h[0]);
-                else if (what == "offline")
+                else if (what == "rename") {
+                    renamePrompt.handle = h[0];
+                    renamePrompt.inputField.defaultText = fileModel.data(indexPath).title;
+                    renamePrompt.show();
+                } else if (what == "offline")
                     _mega.setOffline(h, true);
                 else if (what == "online")
                     _mega.setOffline(h, false);
