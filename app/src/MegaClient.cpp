@@ -813,6 +813,10 @@ void MegaClient::runOp(OpJob *job)
         job->error = megaRemoveLink(job->session, job->node.handle);
         return;
     }
+    if (job->what == "rename") {
+        job->error = megaRename(job->session, job->node, job->target);
+        return;
+    }
     if (job->what == "mkdir") {
         job->error = megaCreateFolder(job->session, job->target, job->handles.value(0), &job->link);
         return;
@@ -842,6 +846,8 @@ void MegaClient::startOp(const QStringList &handles, const QString &target, cons
     setBusy(true);
     if (what == "mkdir")
         setStatus(tr("Making the folder…"));
+    else if (what == "rename")
+        setStatus(tr("Renaming…"));
     else if (what == "link" || what == "unlink")
         setStatus(what == "link" ? tr("Making a link…") : tr("Turning the link off…"));
     else
@@ -872,6 +878,31 @@ void MegaClient::removeLink(const QString &handle)
     if (m_opJob || !m_index.contains(handle))
         return;
     startOp(QStringList() << handle, QString(), "unlink", &m_nodes.at(m_index.value(handle)));
+}
+
+QString MegaClient::renameItem(const QString &handle, const QString &name)
+{
+    const QString n = name.trimmed();
+    if (m_opJob || m_busy)
+        return tr("Wait until the current task has finished.");
+    if (!m_index.contains(handle))
+        return tr("This item is not on MEGA yet.");
+    const MegaNode &node = m_nodes.at(m_index.value(handle));
+    if (node.type != 0 && node.type != 1)
+        return tr("This item cannot be renamed.");
+    // The phone copies are matched by name; renaming under them would look like a delete.
+    if (!localFolderPath().isEmpty() || m_offline.contains(handle))
+        return tr("Turn \"Always available\" off for this item or its folder first, then rename it.");
+    if (n == node.name)
+        return QString();
+    if (n.isEmpty() || n == "." || n == ".." || n.contains('/') || n.contains('\\'))
+        return tr("Type a name without / or \\.");
+    for (int i = 0; i < m_nodes.size(); ++i)
+        if (m_nodes.at(i).parent == node.parent && m_nodes.at(i).handle != handle
+                && m_nodes.at(i).name.compare(n, Qt::CaseInsensitive) == 0)
+            return tr("\"%1\" is already here.").arg(n);
+    startOp(QStringList() << handle, n, "rename", &node);
+    return QString();
 }
 
 QString MegaClient::newFolder(const QString &name)
@@ -916,6 +947,13 @@ void MegaClient::onOpDone()
             setStatus(tr("The link to \"%1\" no longer works.").arg(job->node.name));
         }
         delete job;
+        return;
+    }
+    if (job->what == "rename") {
+        setStatus(job->error.isEmpty() ? tr("Renamed to \"%1\".").arg(job->target)
+                                       : tr("Could not rename: %1").arg(job->error));
+        delete job;
+        refresh();
         return;
     }
     if (job->what == "mkdir") {
