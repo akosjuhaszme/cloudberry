@@ -25,6 +25,25 @@ NavigationPane {
             title: qsTr("Upload to MEGA")
             onFileSelected: _mega.uploadMany(selectedFiles)
         },
+        SystemPrompt {
+            id: folderPrompt
+            title: qsTr("New folder")
+            inputField.emptyText: qsTr("Folder name")
+            confirmButton.label: qsTr("Make")
+            cancelButton.label: qsTr("Cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection) {
+                    var why = _mega.newFolder(folderPrompt.inputFieldTextEntry());
+                    if (why != "") {
+                        folderToast.body = why;
+                        folderToast.show();
+                    }
+                }
+            }
+        },
+        SystemToast {
+            id: folderToast
+        },
         SystemDialog {
             id: trashDialog
             property variant pending: []
@@ -100,6 +119,14 @@ Page {
             ActionBar.placement: ActionBarPlacement.Signature
             enabled: _mega.loggedIn && !_mega.downloading
             onTriggered: page.pickUpload()
+        },
+        ActionItem {
+            title: qsTr("New folder")
+            enabled: _mega.loggedIn && _mega.canUpload && !_mega.busy
+            onTriggered: {
+                folderPrompt.inputField.defaultText = "";
+                folderPrompt.show();
+            }
         },
         ActionItem {
             title: qsTr("Refresh")
