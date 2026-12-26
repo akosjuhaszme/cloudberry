@@ -19,7 +19,6 @@ using namespace bb::system;
 
 static const char *kTimerId = "com.github.akosjuhaszme.cloudberry.timer";
 static const char *kTarget = "com.github.akosjuhaszme.cloudberry.headless"; // see bar-descriptor.xml
-static const int kShortest = 6; // minutes, the least the system accepts
 
 BackgroundTimer::BackgroundTimer(QObject *parent)
     : QObject(parent), m_invoke(new InvokeManager(this)), m_running(false), m_minutes(0), m_attempt(0), m_again(false)
@@ -60,6 +59,8 @@ void BackgroundTimer::onDeregistered()
     QTimer::singleShot(1000, this, SLOT(registerTimer()));
 }
 
+// Tries the wanted interval counted from midnight first, then without a start time.
+// Never more often than chosen: every start wakes the phone and costs battery.
 void BackgroundTimer::registerTimer()
 {
     if (m_minutes <= 0) {
@@ -72,9 +73,9 @@ void BackgroundTimer::registerTimer()
         return;
     }
     InvokeRecurrenceRule rule(InvokeRecurrenceRuleFrequency::Minutely);
-    if (m_attempt < 2)
+    if (m_attempt == 0)
         rule.setStartTime(InvokeDateTime(QDate::currentDate(), QTime(0, 0)));
-    rule.setInterval(m_attempt == 0 ? m_minutes : kShortest);
+    rule.setInterval(m_minutes);
     InvokeReply *reply = m_invoke->registerTimer(
         InvokeTimerRequest(QString::fromLatin1(kTimerId), rule, QString::fromLatin1(kTarget)));
     if (reply) {
@@ -90,7 +91,7 @@ void BackgroundTimer::onRegistered()
     InvokeReply *reply = static_cast<InvokeReply *>(sender());
     reply->deleteLater();
     const int error = int(reply->error());
-    if (error != int(InvokeReplyError::None) && ++m_attempt < 3 && !m_again) {
+    if (error != int(InvokeReplyError::None) && ++m_attempt < 2 && !m_again) {
         QTimer::singleShot(1000, this, SLOT(registerTimer()));
         return;
     }
