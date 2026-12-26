@@ -813,6 +813,10 @@ void MegaClient::runOp(OpJob *job)
         job->error = megaRemoveLink(job->session, job->node.handle);
         return;
     }
+    if (job->what == "mkdir") {
+        job->error = megaCreateFolder(job->session, job->target, job->handles.value(0), &job->link);
+        return;
+    }
     for (int i = 0; i < job->handles.size(); ++i) {
         const QString err = megaMove(job->session, job->handles.at(i), job->target);
         if (!err.isEmpty()) {
@@ -836,7 +840,9 @@ void MegaClient::startOp(const QStringList &handles, const QString &target, cons
     if (node)
         m_opJob->node = *node;
     setBusy(true);
-    if (what == "link" || what == "unlink")
+    if (what == "mkdir")
+        setStatus(tr("Making the folder…"));
+    else if (what == "link" || what == "unlink")
         setStatus(what == "link" ? tr("Making a link…") : tr("Turning the link off…"));
     else
         setStatus(what == "trash" ? tr("Moving %1 items to the Rubbish bin…").arg(handles.size())
@@ -868,6 +874,22 @@ void MegaClient::removeLink(const QString &handle)
     startOp(QStringList() << handle, QString(), "unlink", &m_nodes.at(m_index.value(handle)));
 }
 
+QString MegaClient::newFolder(const QString &name)
+{
+    const QString n = name.trimmed();
+    if (m_opJob || m_busy)
+        return tr("Wait until the current task has finished.");
+    if (!canUploadHere())
+        return tr("Folders can only be made in the Cloud Drive.");
+    if (n.isEmpty() || n == "." || n == ".." || n.contains('/') || n.contains('\\'))
+        return tr("Type a name without / or \\.");
+    for (int i = 0; i < m_nodes.size(); ++i)
+        if (m_nodes.at(i).parent == m_folder && m_nodes.at(i).name.compare(n, Qt::CaseInsensitive) == 0)
+            return tr("\"%1\" is already here.").arg(n);
+    startOp(QStringList() << n, m_folder, "mkdir");
+    return QString();
+}
+
 void MegaClient::onOpDone()
 {
     OpJob *job = m_opJob;
@@ -894,6 +916,13 @@ void MegaClient::onOpDone()
             setStatus(tr("The link to \"%1\" no longer works.").arg(job->node.name));
         }
         delete job;
+        return;
+    }
+    if (job->what == "mkdir") {
+        setStatus(job->error.isEmpty() ? tr("Folder \"%1\" made.").arg(job->handles.value(0))
+                                       : tr("Could not make the folder: %1").arg(job->error));
+        delete job;
+        refresh();
         return;
     }
     if (job->error.isEmpty())
