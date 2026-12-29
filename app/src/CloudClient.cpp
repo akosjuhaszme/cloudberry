@@ -10,7 +10,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QImage>
+#include <QtGui/QImage>
 #include <QRegExp>
 #include <QUrl>
 #include <QVector>
