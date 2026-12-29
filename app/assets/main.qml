@@ -5,6 +5,17 @@ import bb.system 1.2
 
 NavigationPane {
     id: nav
+
+    onPopTransitionEnded: {
+        if (page.disposable)
+            page.destroy();
+    }
+
+    // service: "dropbox" or "icloud"
+    function openCloud(service) {
+        _cloud.show(service);
+        nav.push(cloudPageDefinition.createObject());
+    }
     attachedObjects: [
         ComponentDefinition {
             id: aboutPageDefinition
@@ -13,6 +24,10 @@ NavigationPane {
         ComponentDefinition {
             id: drivePageDefinition
             source: "asset:///DrivePage.qml"
+        },
+        ComponentDefinition {
+            id: cloudPageDefinition
+            source: "asset:///CloudPage.qml"
         },
         ComponentDefinition {
             id: logPageDefinition
@@ -81,6 +96,14 @@ NavigationPane {
             onTriggered: nav.push(aboutPageDefinition.createObject())
         }
         actions: [
+            ActionItem {
+                title: "Dropbox"
+                onTriggered: nav.openCloud("dropbox")
+            },
+            ActionItem {
+                title: "iCloud Drive"
+                onTriggered: nav.openCloud("icloud")
+            },
             ActionItem {
                 title: qsTr("MEGA drive")
                 onTriggered: nav.push(drivePageDefinition.createObject())
@@ -170,6 +193,16 @@ Page {
             onTriggered: _mega.showRubbish()
         },
         ActionItem {
+            title: "Dropbox"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: nav.openCloud("dropbox")
+        },
+        ActionItem {
+            title: "iCloud Drive"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: nav.openCloud("icloud")
+        },
+        ActionItem {
             title: qsTr("Sign out")
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.loggedIn
@@ -236,6 +269,22 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Fill
                 enabled: !_mega.busy
                 onClicked: _mega.cancelCode()
+            }
+            Label {
+                text: qsTr("Or open another cloud:")
+            }
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                Button {
+                    text: "Dropbox"
+                    onClicked: nav.openCloud("dropbox")
+                }
+                Button {
+                    text: "iCloud Drive"
+                    onClicked: nav.openCloud("icloud")
+                }
             }
         }
 

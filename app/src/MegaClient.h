@@ -163,7 +163,6 @@ private:
     void setStatus(const QString &s);
     void buildItems();
     void saveSession();
-    QString uniquePath(const QString &name) const;
     void startNextTransfer();
     void startOp(const QStringList &handles, const QString &target, const QString &what, const MegaNode *node = 0);
     bool isInside(const QString &handle, const QString &ancestor) const;

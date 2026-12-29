@@ -34,7 +34,7 @@ Page {
                 horizontalAlignment: HorizontalAlignment.Center
             }
             Label {
-                text: qsTr("Native BlackBerry 10 client for MEGA cloud storage. Free software under the MIT licence.")
+                text: qsTr("Native BlackBerry 10 client for MEGA, Dropbox and iCloud Drive. Not affiliated with MEGA, Dropbox or Apple. Free software under the MIT licence.")
                 multiline: true
                 horizontalAlignment: HorizontalAlignment.Center
                 textStyle.textAlign: TextAlign.Center

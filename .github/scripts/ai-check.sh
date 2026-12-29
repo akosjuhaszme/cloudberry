@@ -6,7 +6,7 @@
 #   AI_CHECK_IMAGE   docker image with the BB10 toolchain + lrelease (built by the workflow);
 #                    when unset, the .bar build is skipped.
 set -u
-: "${HOST_TESTS_CMD:=echo no host tests yet}"
+: "${HOST_TESTS_CMD:=bash .github/scripts/host-tests.sh}"
 cd "$(git rev-parse --show-toplevel)"
 fail=0
 log=$(mktemp)

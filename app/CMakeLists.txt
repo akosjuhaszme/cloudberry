@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# CloudBerry (BB10 client for MEGA; Dropbox/OneDrive later).
+# CloudBerry (BB10 client for MEGA, Dropbox and iCloud Drive).
 # Built in CI with ghcr.io/xiazy/blackberry10-toolchain (bb10-build, BB10_CONFIGURATION=Device-CMake).
 cmake_minimum_required(VERSION 3.20)
 project(cloudberry LANGUAGES C CXX)
@@ -26,9 +26,18 @@ add_library(cloudcore STATIC src/MegaApi.cpp src/MegaCrypto.cpp src/DriveSync.cp
 target_include_directories(cloudcore PUBLIC src)
 target_link_libraries(cloudcore PUBLIC mbedtls_bundled)
 
-qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h src/BackgroundTimer.h)
-add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/BackgroundTimer.cpp ${MOC_SOURCES})
-target_include_directories(cloudberry PRIVATE src)
+qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h src/CloudClient.h src/BackgroundTimer.h)
+add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/BackgroundTimer.cpp src/LocalFiles.cpp
+    src/CloudClient.cpp src/CloudService.cpp src/CloudJson.cpp src/DropboxApi.cpp src/IcloudDrive.cpp
+    src/AppleSession.cpp src/AppleCrypto.cpp ../third_party/qrcodegen/qrcodegen.c ${MOC_SOURCES})
+target_include_directories(cloudberry PRIVATE src ../third_party/qrcodegen)
+# Dropbox's app key is public by design (OAuth with PKCE, no secret), but it belongs to
+# whoever builds the app: CI passes it in. Without it the app asks for a key.
+if("$ENV{DROPBOX_APP_KEY}" MATCHES "^[A-Za-z0-9]+$")
+    target_compile_definitions(cloudberry PRIVATE "DROPBOX_APP_KEY=\"$ENV{DROPBOX_APP_KEY}\"")
+else()
+    message(WARNING "No DROPBOX_APP_KEY: Dropbox will ask for an app key")
+endif()
 target_link_libraries(cloudberry PRIVATE cloudcore
     bbcascades bbcascadespickers bbsystem bbdata bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
 

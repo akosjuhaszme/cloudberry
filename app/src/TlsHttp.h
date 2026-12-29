@@ -18,7 +18,9 @@ struct TlsHttpResult {
     std::string error;     // empty on success
     std::string tlsInfo;   // e.g. "TLSv1.3 TLS1-3-AES-128-GCM-SHA256"
     std::string headers;   // raw header block (status line + header lines, CRLF separated)
-    TlsHttpResult() : status(0) {}
+    bool sized;            // streamed body: the server told where it ends
+    bool truncated;        // streamed body: it ended before that
+    TlsHttpResult() : status(0), sized(false), truncated(false) {}
 };
 
 // Call once from the main thread before any request.
