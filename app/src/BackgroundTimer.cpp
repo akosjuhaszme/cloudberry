@@ -21,7 +21,14 @@ static const char *kTimerId = "com.github.akosjuhaszme.cloudberry.timer";
 static const char *kTarget = "com.github.akosjuhaszme.cloudberry.headless"; // see bar-descriptor.xml
 
 BackgroundTimer::BackgroundTimer(QObject *parent)
-    : QObject(parent), m_invoke(new InvokeManager(this)), m_running(false), m_minutes(0), m_attempt(0), m_again(false)
+    : QObject(parent), m_id(kTimerId), m_target(kTarget), m_key("background/timerFor")
+    , m_invoke(new InvokeManager(this)), m_running(false), m_minutes(0), m_attempt(0), m_again(false)
+{
+}
+
+BackgroundTimer::BackgroundTimer(const QString &id, const QString &target, const QString &settingsKey, QObject *parent)
+    : QObject(parent), m_id(id), m_target(target), m_key(settingsKey)
+    , m_invoke(new InvokeManager(this)), m_running(false), m_minutes(0), m_attempt(0), m_again(false)
 {
 }
 
@@ -29,7 +36,7 @@ void BackgroundTimer::ensure(int minutes)
 {
     m_settings.sync();
     const QString want = QString("%1/%2").arg(QCoreApplication::applicationVersion()).arg(minutes);
-    if (m_settings.value("background/timerFor").toString() == want)
+    if (m_settings.value(m_key).toString() == want)
         return;
     apply(minutes);
 }
@@ -44,7 +51,7 @@ void BackgroundTimer::apply(int minutes)
     m_running = true;
     m_again = false;
     m_attempt = 0;
-    InvokeReply *reply = m_invoke->deregisterTimer(QString::fromLatin1(kTimerId));
+    InvokeReply *reply = m_invoke->deregisterTimer(m_id);
     if (reply)
         connect(reply, SIGNAL(finished()), this, SLOT(onDeregistered()));
     else
@@ -65,7 +72,7 @@ void BackgroundTimer::registerTimer()
 {
     if (m_minutes <= 0) {
         m_running = false;
-        m_settings.setValue("background/timerFor", QString("%1/0").arg(QCoreApplication::applicationVersion()));
+        m_settings.setValue(m_key, QString("%1/0").arg(QCoreApplication::applicationVersion()));
         megaLog("background: timer off");
         emit message(tr("Background sync is off."));
         if (m_again)
@@ -77,7 +84,7 @@ void BackgroundTimer::registerTimer()
         rule.setStartTime(InvokeDateTime(QDate::currentDate(), QTime(0, 0)));
     rule.setInterval(m_minutes);
     InvokeReply *reply = m_invoke->registerTimer(
-        InvokeTimerRequest(QString::fromLatin1(kTimerId), rule, QString::fromLatin1(kTarget)));
+        InvokeTimerRequest(m_id, rule, m_target));
     if (reply) {
         connect(reply, SIGNAL(finished()), this, SLOT(onRegistered()));
     } else {
@@ -105,7 +112,7 @@ void BackgroundTimer::onRegistered()
         emit message(tr("The system refused the background timer (error %1).").arg(error));
         return;
     }
-    m_settings.setValue("background/timerFor", QString("%1/%2").arg(QCoreApplication::applicationVersion()).arg(m_minutes));
+    m_settings.setValue(m_key, QString("%1/%2").arg(QCoreApplication::applicationVersion()).arg(m_minutes));
     m_settings.sync();
     megaLog(QString("background: timer every %1 min (attempt %2)").arg(m_minutes).arg(m_attempt + 1));
     emit message(tr("Background sync every %1 minutes, also when the app is closed.").arg(m_minutes));
@@ -114,7 +121,7 @@ void BackgroundTimer::onRegistered()
 void BackgroundTimer::tryNow()
 {
     InvokeRequest request;
-    request.setTarget(QString::fromLatin1(kTarget));
+    request.setTarget(m_target);
     request.setAction("bb.action.system.TIMER_FIRED");
     request.setMimeType("application/vnd.blackberry.system.event.TIMER_FIRED");
     InvokeTargetReply *reply = m_invoke->invoke(request);

@@ -84,39 +84,44 @@ QString IcloudDrive::list(const CloudEntry &folder, QList<CloudEntry> *entries)
     return QString();
 }
 
-QString IcloudDrive::download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel)
+QString IcloudDrive::stream(const CloudEntry &file, TlsSink sink, void *sinkCtx, StreamInfo *info)
 {
-    QString error = ready();
+    const QString error = ready();
     if (!error.isEmpty())
         return error;
-    QFile out(*path + ".part");
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return QObject::tr("Cannot write %1: %2").arg(out.fileName(), out.errorString());
-    FileSink sink = { &out, progress, cancel, 0, false };
-    if (file.size == 0) // Apple answers an empty file with an error
-        return finishDownload(sink, QString(), 0, *path);
-
+    if (file.size == 0) { // Apple answers an empty file with an error
+        info->sized = true;
+        return QString();
+    }
     QString ask = "/ws/" + QString::fromLatin1(QUrl::toPercentEncoding(file.more.value("zone").toString())) + "/download/by_id";
     if (!file.more.value("owner").toString().isEmpty())
         ask += "/" + QString::fromLatin1(QUrl::toPercentEncoding(file.more.value("owner").toString()));
     ask += "?document_id=" + QString::fromLatin1(QUrl::toPercentEncoding(file.more.value("docwsid").toString()));
     AppleSession::Reply r = m_session.service("GET", "docws", ask, QVariant());
+    if (!r.ok())
+        return errorText(r);
     QString url = r.json.value("data_token").toMap().value("url").toString();
-    const bool package = url.isEmpty(); // a document that is a folder inside, sent as an archive
-    if (package)
+    info->package = url.isEmpty();
+    if (info->package)
         url = r.json.value("package_token").toMap().value("url").toString();
-    if (!r.ok()) {
-        error = errorText(r);
-    } else if (url.isEmpty()) {
-        error = QObject::tr("iCloud named no address for this file.");
-    } else {
-        r = m_session.content(url, fileSink, &sink);
-        if (!r.ok())
-            error = errorText(r);
-        else if (r.truncated)
-            error = QObject::tr("The connection broke off. Try again.");
-    }
-    if (error.isEmpty() && package) {
+    if (url.isEmpty())
+        return QObject::tr("iCloud named no address for this file.");
+    r = m_session.content(url, sink, sinkCtx);
+    info->sized = r.sized;
+    if (!r.ok())
+        return errorText(r);
+    return r.truncated ? QObject::tr("The connection broke off. Try again.") : QString();
+}
+
+QString IcloudDrive::download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel)
+{
+    QFile out(*path + ".part");
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return QObject::tr("Cannot write %1: %2").arg(out.fileName(), out.errorString());
+    FileSink sink = { &out, progress, cancel, 0, false };
+    StreamInfo info;
+    const QString error = stream(file, fileSink, &sink, &info);
+    if (error.isEmpty() && info.package) {
         out.flush();
         QFile check(out.fileName());
         if (check.open(QIODevice::ReadOnly)) {
@@ -126,5 +131,5 @@ QString IcloudDrive::download(const CloudEntry &file, QString *path, QAtomicInt 
                 *path += ending;
         }
     }
-    return finishDownload(sink, error, package || r.sized ? -1 : file.size, *path);
+    return finishDownload(sink, error, info.package || info.sized ? -1 : file.size, *path);
 }

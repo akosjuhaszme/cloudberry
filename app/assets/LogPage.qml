@@ -5,6 +5,7 @@ import bb.cascades 1.4
 // session id or e-mail address, so it can be shared when reporting a problem.
 Page {
     id: logPage
+    property string serviceLog: _files.logText()
     titleBar: TitleBar {
         title: qsTr("Log")
     }
@@ -28,7 +29,7 @@ Page {
             visible: false
         }
         TextArea {
-            text: _mega.logText
+            text: _mega.logText + (logPage.serviceLog != "" ? "\n\n" + qsTr("File Manager service:") + "\n" + logPage.serviceLog : "")
             editable: false
             textStyle.fontFamily: "Courier"
             textStyle.base: SystemDefaults.TextStyles.SmallText

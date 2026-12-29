@@ -33,6 +33,13 @@ struct CloudEntry {
     CloudEntry() : folder(false), size(-1), canDownload(true) {}
 };
 
+// What a service says about the file that it sends.
+struct StreamInfo {
+    bool sized;   // the answer named its length and all of it came
+    bool package; // a document that is a folder inside, sent as an archive; set before the first byte
+    StreamInfo() : sized(false), package(false) {}
+};
+
 // Browsing and downloading, nothing is changed on the server. Blocking, for a worker
 // thread. The functions return "" or an error text.
 class CloudService
@@ -41,6 +48,8 @@ public:
     CloudService() : m_signInAgain(false) {}
     virtual ~CloudService() {}
     virtual QString list(const CloudEntry &folder, QList<CloudEntry> *entries) = 0;
+    // Sends the content of a file to the sink. May run without the sink being called (empty file).
+    virtual QString stream(const CloudEntry &file, TlsSink sink, void *sinkCtx, StreamInfo *info) = 0;
     // Writes to path + ".part" first. *path may get another ending. progress receives KiB.
     virtual QString download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel) = 0;
     virtual QVariantMap state() const = 0; // to be stored; private

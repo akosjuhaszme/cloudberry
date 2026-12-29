@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
+#include "DavServer.h"
 #include "LocalFiles.h"
 #include <bb/cascades/Application>
 #include <bb/cascades/Invocation>
@@ -123,7 +124,8 @@ bool MegaClient::copyLog()
 {
     bb::system::Clipboard clipboard;
     clipboard.clear();
-    return clipboard.insert("text/plain", megaLogText().toUtf8());
+    const QString service = davLogText();
+    return clipboard.insert("text/plain", (megaLogText() + (service.isEmpty() ? QString() : "\n\nFile Manager service:\n" + service)).toUtf8());
 }
 
 void MegaClient::setStatus(const QString &s)

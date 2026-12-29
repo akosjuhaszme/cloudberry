@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Dropbox and iCloud against fake servers
+      - name: Dropbox, iCloud and the File Manager service against fake servers
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq qtbase5-dev >/dev/null
           bash .github/scripts/host-tests.sh
@@ -83,6 +83,7 @@ jobs:
           lines = [l for l in manifest.split('\n') if not l.startswith('Archive-Asset')]
           print('\n'.join(lines))
           assert any(l.startswith('Entry-Point:') and 'cloudberry-headless' in l for l in lines), 'no entry point for the background program'
+          assert any(l.startswith('Entry-Point:') and 'cloudberry-files' in l for l in lines), 'no entry point for the File Manager service'
           assert any(l.startswith('Invoke-Target-Filter:') and 'bb.action.SHARE' in l for l in lines), 'not in the Share menu'
           EOF
       - uses: actions/upload-artifact@v4

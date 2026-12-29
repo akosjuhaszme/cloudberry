@@ -2,6 +2,7 @@
 #include "CloudClient.h"
 #include "MegaApi.h"
 #include "MegaClient.h"
+#include "OnlineDrive.h"
 #include "TlsHttp.h"
 
 #include <QDeclarativeError>
@@ -24,9 +25,11 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     tlsHttpGlobalInit();
     MegaClient mega;
     CloudClient cloud; // Dropbox and iCloud Drive
+    OnlineDrive files; // everything in the File Manager
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("_mega", &mega);
     qml->setContextProperty("_cloud", &cloud);
+    qml->setContextProperty("_files", &files);
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
     // Active Frame on the home screen: transfers and the last sync.

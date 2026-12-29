@@ -16,6 +16,8 @@ class BackgroundTimer : public QObject
     Q_OBJECT
 public:
     explicit BackgroundTimer(QObject *parent = 0);
+    // Another timer for another background program; settingsKey remembers what was registered.
+    BackgroundTimer(const QString &id, const QString &target, const QString &settingsKey, QObject *parent);
     // Registers (minutes > 0) or removes (0) the timer.
     void apply(int minutes);
     // Registers again only if it was not done for this version/interval.
@@ -33,6 +35,7 @@ private slots:
     void onTried();
 
 private:
+    QString m_id, m_target, m_key;
     bb::system::InvokeManager *m_invoke;
     QSettings m_settings;
     bool m_running;

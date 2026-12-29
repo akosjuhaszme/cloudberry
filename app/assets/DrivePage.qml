@@ -15,6 +15,8 @@ Page {
             onTriggered: _mega.syncDrive()
         }
     ]
+    property bool wholeOn: _files.on
+    onWholeOnChanged: wholeToggle.checked = wholeOn
     ScrollView {
     Container {
         leftPadding: ui.du(2)
@@ -91,6 +93,43 @@ Page {
         Label {
             text: _mega.driveStatus
             visible: _mega.driveStatus != ""
+            multiline: true
+        }
+        Header {
+            title: qsTr("Everything, without copies")
+        }
+        Label {
+            text: qsTr("Shows all of your MEGA, Dropbox and iCloud Drive in the File Manager as a second drive, %1. Folders are listed when you open them and a file is downloaded only when you tap it, so the phone must be online. Read-only for now. A small background service stays running while this is on. Switching it restarts the File Manager's own cloud service (BlackBerry Link uses it too).").arg(_files.name)
+            multiline: true
+            textStyle.base: SystemDefaults.TextStyles.SmallText
+        }
+        Container {
+            topPadding: ui.du(1)
+            bottomPadding: ui.du(1)
+            layout: StackLayout {
+                orientation: LayoutOrientation.LeftToRight
+            }
+            Label {
+                text: qsTr("Show everything in the File Manager (needs root)")
+                multiline: true
+                verticalAlignment: VerticalAlignment.Center
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+            }
+            ToggleButton {
+                id: wholeToggle
+                checked: _files.on
+                enabled: !_files.busy
+                onCheckedChanged: {
+                    if (checked != _files.on)
+                        _files.setOn(checked);
+                }
+            }
+        }
+        Label {
+            text: _files.status
+            visible: _files.status != ""
             multiline: true
         }
         Header {
