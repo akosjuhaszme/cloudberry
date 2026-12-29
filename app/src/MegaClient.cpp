@@ -798,8 +798,45 @@ void MegaClient::trashItems(const QVariantList &handles)
     for (int i = 0; i < handles.size(); ++i)
         if (m_index.contains(handles.at(i).toString()))
             list << handles.at(i).toString();
-    if (!list.isEmpty())
-        startOp(list, rubbish, "trash");
+    if (list.isEmpty())
+        return;
+    startOp(list, rubbish, "trash");
+    if (m_opJob && m_opJob->what == "trash")
+        for (int i = 0; i < list.size(); ++i)
+            m_opJob->nodes << m_nodes.at(m_index.value(list.at(i)));
+}
+
+void MegaClient::restoreItems(const QVariantList &handles)
+{
+    QString rubbish;
+    for (int i = 0; i < m_nodes.size(); ++i)
+        if (m_nodes.at(i).type == 4)
+            rubbish = m_nodes.at(i).handle;
+    if (rubbish.isEmpty() || m_rootHandle.isEmpty() || m_opJob)
+        return;
+    bb::data::JsonDataAccess jda;
+    QStringList list, targets;
+    QList<MegaNode> nodes;
+    for (int i = 0; i < handles.size(); ++i) {
+        const QString h = handles.at(i).toString();
+        if (!m_index.contains(h) || h == rubbish || !isInside(h, rubbish))
+            continue;
+        const MegaNode &n = m_nodes.at(m_index.value(h));
+        // Where it was (set by us or by MEGA's own apps); the Cloud Drive if that folder is gone.
+        QString to = n.attrJson.isEmpty() ? QString() : jda.loadFromBuffer(n.attrJson).toMap().value("rr").toString();
+        if (to.isEmpty() || !m_index.contains(to) || isInside(to, rubbish) || !isInside(to, m_rootHandle))
+            to = m_rootHandle;
+        list << h;
+        targets << to;
+        nodes << n;
+    }
+    if (list.isEmpty())
+        return;
+    startOp(list, QString(), "restore");
+    if (m_opJob && m_opJob->what == "restore") {
+        m_opJob->targets = targets;
+        m_opJob->nodes = nodes;
+    }
 }
 
 void MegaClient::runOp(OpJob *job)
@@ -822,7 +859,12 @@ void MegaClient::runOp(OpJob *job)
         return;
     }
     for (int i = 0; i < job->handles.size(); ++i) {
-        const QString err = megaMove(job->session, job->handles.at(i), job->target);
+        // Remember the folder, so "Restore" (here and in MEGA's own apps) knows where it goes back.
+        if (job->what == "trash" && i < job->nodes.size()
+                && !megaSetAttr(job->session, job->nodes.at(i), "rr", job->nodes.at(i).parent).isEmpty())
+            megaLog("trash: restore folder not noted for an item");
+        const QString target = job->what == "restore" ? job->targets.value(i) : job->target;
+        const QString err = megaMove(job->session, job->handles.at(i), target);
         if (!err.isEmpty()) {
             job->error = err;
             return;
@@ -852,7 +894,8 @@ void MegaClient::startOp(const QStringList &handles, const QString &target, cons
         setStatus(what == "link" ? tr("Making a link…") : tr("Turning the link off…"));
     else
         setStatus(what == "trash" ? tr("Moving %1 items to the Rubbish bin…").arg(handles.size())
-                                  : tr("Moving %1 items…").arg(handles.size()));
+                  : what == "restore" ? tr("Restoring %1 items…").arg(handles.size())
+                                      : tr("Moving %1 items…").arg(handles.size()));
     megaLog(QString("%1: %2 items").arg(what).arg(handles.size()));
     m_opWatcher.setFuture(QtConcurrent::run(&MegaClient::runOp, m_opJob));
 }
@@ -965,7 +1008,8 @@ void MegaClient::onOpDone()
     }
     if (job->error.isEmpty())
         setStatus(job->what == "trash" ? tr("%1 items moved to the Rubbish bin.").arg(job->done)
-                                       : tr("%1 items moved.").arg(job->done));
+                  : job->what == "restore" ? tr("%1 items restored to where they were.").arg(job->done)
+                                           : tr("%1 items moved.").arg(job->done));
     else
         setStatus(tr("Stopped after %1 of %2 items: %3").arg(job->done).arg(job->handles.size()).arg(job->error));
     delete job;

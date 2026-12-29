@@ -629,13 +629,26 @@ QString megaExportLink(const MegaSession &session, const MegaNode &node, QString
 
 QString megaRename(const MegaSession &session, const MegaNode &node, const QString &name)
 {
+    if (name.isEmpty())
+        return QObject::tr("The new name could not be written.");
+    const QString err = megaSetAttr(session, node, "n", name);
+    if (err.isEmpty())
+        megaLog("renamed an item");
+    return err;
+}
+
+QString megaSetAttr(const MegaSession &session, const MegaNode &node, const QString &key, const QString &value)
+{
     if (node.aesKey.size() != 16 || node.attrJson.isEmpty())
-        return QObject::tr("This item's name cannot be read, so it cannot be renamed.");
+        return QObject::tr("This item's name cannot be read, so it cannot be changed.");
     bb::data::JsonDataAccess jda;
     QVariantMap attrs = jda.loadFromBuffer(node.attrJson).toMap();
-    if (attrs.isEmpty())
-        return QObject::tr("This item's name cannot be read, so it cannot be renamed.");
-    attrs["n"] = name;
+    if (attrs.isEmpty() || (key == "n" && value.isEmpty()))
+        return QObject::tr("This item's name cannot be read, so it cannot be changed.");
+    if (value.isEmpty())
+        attrs.remove(key);
+    else
+        attrs[key] = value;
     QByteArray json;
     jda.saveToBuffer(attrs, &json);
     // Raw line breaks can only be formatting here (inside strings they are escaped).
@@ -653,7 +666,6 @@ QString megaRename(const MegaSession &session, const MegaNode &node, const QStri
         return net;
     if (err)
         return megaErrorText(err);
-    megaLog("renamed an item");
     return QString();
 }
 

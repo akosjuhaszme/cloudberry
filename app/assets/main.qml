@@ -347,6 +347,11 @@ Page {
                                     title: ListItemData.offline ? qsTr("Not always available") : qsTr("Always available")
                                     onTriggered: fileItem.ListItem.view.actOn(ListItemData.offline ? "online" : "offline", fileItem.ListItem.indexPath)
                                 }
+                                ActionItem {
+                                    title: qsTr("Restore")
+                                    enabled: _mega.inRubbish && !ListItemData.pending
+                                    onTriggered: fileItem.ListItem.view.actOn("restore", fileItem.ListItem.indexPath)
+                                }
                                 DeleteActionItem {
                                     title: qsTr("Move to Rubbish bin")
                                     onTriggered: fileItem.ListItem.view.actOn("trash", fileItem.ListItem.indexPath)
@@ -373,6 +378,11 @@ Page {
                         title: qsTr("Always available")
                         onTriggered: _mega.setOffline(page.selectedHandles(), true)
                     },
+                    ActionItem {
+                        title: qsTr("Restore")
+                        enabled: _mega.inRubbish
+                        onTriggered: _mega.restoreItems(page.selectedHandles())
+                    },
                     DeleteActionItem {
                         title: qsTr("Move to Rubbish bin")
                         onTriggered: page.confirmTrash(page.selectedHandles())
@@ -398,6 +408,8 @@ Page {
                     _mega.shareLink(h[0]);
                 else if (what == "unlink")
                     _mega.removeLink(h[0]);
+                else if (what == "restore")
+                    _mega.restoreItems(h);
                 else if (what == "rename") {
                     renamePrompt.handle = h[0];
                     renamePrompt.inputField.defaultText = fileModel.data(indexPath).title;

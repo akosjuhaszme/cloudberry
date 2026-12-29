@@ -61,6 +61,9 @@ QString megaMove(const MegaSession &session, const QString &handle, const QStrin
 QString megaExportLink(const MegaSession &session, const MegaNode &node, QString *link);
 // Gives a file or folder a new name; its other attributes are kept.
 QString megaRename(const MegaSession &session, const MegaNode &node, const QString &name);
+// Sets one attribute of a node (value "" removes it); the others are kept.
+// "rr" is where MEGA's own apps restore an item from the Rubbish bin to.
+QString megaSetAttr(const MegaSession &session, const MegaNode &node, const QString &key, const QString &value);
 // Turns a file's public link off again.
 QString megaRemoveLink(const MegaSession &session, const QString &handle);
 
