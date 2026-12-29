@@ -10,6 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dropbox and iCloud against fake servers
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qtbase5-dev >/dev/null
+          bash .github/scripts/host-tests.sh
   bar:
     name: BB10 app .bar (Docker toolchain)
     runs-on: ubuntu-24.04
@@ -32,6 +41,7 @@ jobs:
       - name: Compile
         env:
           BB10_CONFIGURATION: Device-CMake
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
         run: bb10-build --compile-only app
       - uses: actions/upload-artifact@v4
         with:

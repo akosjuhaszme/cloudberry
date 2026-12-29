@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
+#include "LocalFiles.h"
 #include <bb/cascades/Application>
 #include <bb/cascades/Invocation>
 #include <bb/cascades/InvokeQuery>
@@ -16,19 +17,6 @@
 #include <QFileInfo>
 #include <QUrl>
 #include <QtCore/QtConcurrentRun>
-
-static const char *kDownloadDir = "/accounts/1000/shared/downloads";
-
-static QString sizeText(qint64 bytes)
-{
-    if (bytes < 1024)
-        return QObject::tr("%1 B").arg(bytes);
-    if (bytes < 1024 * 1024)
-        return QObject::tr("%1 KB").arg(QString::number(bytes / 1024.0, 'f', 1));
-    if (bytes < qint64(1024) * 1024 * 1024)
-        return QObject::tr("%1 MB").arg(QString::number(bytes / (1024.0 * 1024.0), 'f', 1));
-    return QObject::tr("%1 GB").arg(QString::number(bytes / (1024.0 * 1024.0 * 1024.0), 'f', 2));
-}
 
 MegaClient::MegaClient(QObject *parent)
     : QObject(parent)
@@ -484,25 +472,6 @@ void MegaClient::showRubbish()
         }
 }
 
-QString MegaClient::uniquePath(const QString &name) const
-{
-    QString safe = name;
-    safe.replace('/', '_');
-    QDir().mkpath(QString::fromLatin1(kDownloadDir));
-    const QString dir = QString::fromLatin1(kDownloadDir) + "/";
-    if (!QFileInfo(dir + safe).exists())
-        return dir + safe;
-    const QFileInfo fi(safe);
-    const QString base = fi.completeBaseName();
-    const QString ext = fi.suffix().isEmpty() ? QString() : "." + fi.suffix();
-    for (int i = 1; i < 1000; ++i) {
-        const QString p = dir + QString("%1 (%2)%3").arg(base).arg(i).arg(ext);
-        if (!QFileInfo(p).exists())
-            return p;
-    }
-    return dir + safe;
-}
-
 void MegaClient::download(const QString &handle)
 {
     downloadMany(QVariantList() << handle);
@@ -569,7 +538,7 @@ void MegaClient::startNextTransfer()
         m_downloadJob = new DownloadJob;
         m_downloadJob->session = m_session;
         m_downloadJob->node = n;
-        m_downloadJob->path = uniquePath(n.name);
+        m_downloadJob->path = freeDownloadPath(n.name);
         m_downloading = true;
         m_downloadText = queuePrefix() + tr("Downloading %1…").arg(n.name);
         emit downloadChanged();

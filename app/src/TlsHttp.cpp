@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "TlsHttp.h"
+#include "ChunkDecoder.h"
 
 #include <errno.h>
 #include <netdb.h>
@@ -295,6 +296,9 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
     bool streaming = false;   // sink set and the 200 header has been seen
     bool headerDone = false;
     long long streamLeft = -1; // bytes of streamed body still expected (-1: unknown)
+    bool chunkedStream = false;
+    ChunkDecoder chunks;
+    std::string plain;
     TlsHttpResult r;
     mbedtls_net_context net;
     mbedtls_ssl_context ssl;
@@ -414,6 +418,15 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
                     r.error = raw.empty() ? alertErr("read", ret, haveCert) : mbedErr("read", ret);
                 break;
             }
+            if (streaming && chunkedStream) {
+                plain.clear();
+                const bool good = chunks.feed((const char *)buf, size_t(ret), &plain);
+                if (!plain.empty() && !sink(plain.data(), plain.size(), sinkCtx)) { r.error = "cancelled"; break; }
+                if (!good) { r.error = "damaged chunked answer"; break; }
+                if (chunks.done())
+                    break;
+                continue;
+            }
             if (streaming) {
                 if (!sink((const char *)buf, size_t(ret), sinkCtx)) { r.error = "cancelled"; break; }
                 if (streamLeft >= 0) {
@@ -431,16 +444,26 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
                     const size_t sp = raw.find(' ');
                     r.status = (sp != std::string::npos && sp < hdrEnd) ? atoi(raw.c_str() + sp + 1) : 0;
                     if (r.status == 200) {
-                        // Body goes straight to the sink (no chunked decoding: file
-                        // servers send Content-Length).
+                        // Body goes straight to the sink.
                         streaming = true;
                         size_t he = 0;
                         long long bl = -1;
                         bool ch = false;
                         if (headerInfo(raw, &he, &bl, &ch) && !ch)
                             streamLeft = bl;
-                        const std::string rest = raw.substr(hdrEnd + 4);
+                        chunkedStream = ch;
+                        r.sized = ch || bl >= 0;
+                        r.headers = raw.substr(0, hdrEnd);
+                        std::string rest = raw.substr(hdrEnd + 4);
                         raw.clear();
+                        if (ch) {
+                            plain.clear();
+                            if (!chunks.feed(rest.data(), rest.size(), &plain)) {
+                                r.error = "damaged chunked answer";
+                                break;
+                            }
+                            rest = plain;
+                        }
                         if (!rest.empty() && !sink(rest.data(), rest.size(), sinkCtx)) {
                             r.error = "cancelled";
                             break;
@@ -450,6 +473,8 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
                             if (streamLeft <= 0)
                                 break;
                         }
+                        if (ch && chunks.done())
+                            break;
                         continue;
                     }
                 }
@@ -463,6 +488,7 @@ TlsHttpResult tlsHttpRequest(const std::string &method, const std::string &host,
 
     if (r.error.empty() && !streaming)
         parseResponse(raw, &r);
+    r.truncated = streaming && (chunkedStream ? !chunks.done() : streamLeft > 0);
 
     mbedtls_net_free(&net);
     mbedtls_ssl_free(&ssl);

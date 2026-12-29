@@ -2,11 +2,11 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.8.7</versionNumber>
+    <versionNumber>0.9.0</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>2</buildId>
-    <description>Client for MEGA cloud storage: browse, download, upload, share links, keep folders available offline and upload camera pictures. Alpha version. Requires a rooted phone with Development Mode. Unofficial: not affiliated with MEGA.</description>
+    <description>Client for MEGA (browse, download, upload, offline folders, camera upload), Dropbox and iCloud Drive (browse, download). Alpha version. Requires a rooted phone with Development Mode. Unofficial.</description>
     <author>akosjuhaszme</author>
     <initialWindow>
         <systemChrome>none</systemChrome>
