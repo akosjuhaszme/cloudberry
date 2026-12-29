@@ -108,6 +108,7 @@ public:
     Q_INVOKABLE void downloadMany(const QVariantList &handles);
     Q_INVOKABLE void uploadMany(const QVariantList &localPaths);
     Q_INVOKABLE void trashItems(const QVariantList &handles);   // into the Rubbish bin, never permanent
+    Q_INVOKABLE void restoreItems(const QVariantList &handles); // out of the Rubbish bin, to where they were
     Q_INVOKABLE void startMove(const QVariantList &handles);
     // Public link of a file: made on MEGA and copied to the clipboard / turned off again.
     Q_INVOKABLE void copyLink(const QString &handle);
@@ -205,7 +206,7 @@ private:
     int m_queueTotal, m_queueDone, m_queueFailed;
     QString m_lastError;
     QStringList m_moveSet;
-    struct OpJob { MegaSession session; QStringList handles; QString target, what, error, link; MegaNode node; int done; };
+    struct OpJob { MegaSession session; QStringList handles, targets; QString target, what, error, link; MegaNode node; QList<MegaNode> nodes; int done; };
     OpJob *m_opJob;
     QFutureWatcher<void> m_opWatcher;
     static void runOp(OpJob *job);
