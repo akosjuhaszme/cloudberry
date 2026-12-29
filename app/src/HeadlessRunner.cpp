@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "HeadlessRunner.h"
+#include "MemoryLimit.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -36,6 +37,7 @@ static void runJob(DriveJob *job)
 void HeadlessRunner::start()
 {
     QSettings settings;
+    settings.setValue("background/memory", memoryLimitText()); // the app writes it in its log
     m_job = driveJobFromSettings(settings);
     if (!m_job) {
         finish(QObject::tr("nothing to do (signed out, or nothing marked)"));

@@ -2,10 +2,10 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.9.0</versionNumber>
+    <versionNumber>0.9.1</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
-    <buildId>2</buildId>
+    <buildId>1</buildId>
     <description>Client for MEGA (browse, download, upload, offline folders, camera upload), Dropbox and iCloud Drive (browse, download). Alpha version. Requires a rooted phone with Development Mode. Unofficial.</description>
     <author>akosjuhaszme</author>
     <initialWindow>
@@ -23,8 +23,8 @@
     <entryPoint id="CloudBerryHeadless">
         <name>CloudBerryHeadless</name>
         <entryPointType>Qnx/Elf</entryPointType>
-        <!-- Up to 10 MB of memory; without a class the system allows only 3 MB. -->
-        <permission system="true">_sys_headless_large</permission>
+        <!-- Up to 30 MB of memory, the largest class; without one the system allows only 3 MB. -->
+        <permission system="true">_sys_headless_xlarge</permission>
     </entryPoint>
     <!-- Started by the timer that src/BackgroundTimer.cpp registers under this id. -->
     <invoke-target id="com.github.akosjuhaszme.cloudberry.headless" system="false">
