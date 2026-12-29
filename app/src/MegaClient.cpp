@@ -315,6 +315,7 @@ void MegaClient::onNodesDone()
         return;
     }
     m_nodes = job->nodes;
+    m_backupFolder.clear(); // from here on the list knows it
     delete job;
     m_lastRefresh = QDateTime::currentDateTime();
     m_index.clear();
@@ -526,6 +527,29 @@ QString MegaClient::queuePrefix() const
     return m_queueTotal > 1 ? QString("(%1/%2) ").arg(m_queueDone + 1).arg(m_queueTotal) : QString();
 }
 
+// Stands for the "Phone backup" folder in the upload queue until its handle is known.
+static const char *const kBackupTarget = "@backup";
+static const char *const kBackupFolder = "Phone backup";
+
+QString MegaClient::uploadBackup(const QVariantList &localPaths)
+{
+    if (!loggedIn() || m_rootHandle.isEmpty())
+        return tr("Sign in to MEGA first and wait for the folder list.");
+    int added = 0;
+    for (int i = 0; i < localPaths.size(); ++i) {
+        const QString path = localPaths.at(i).toString();
+        if (!QFileInfo(path).isFile())
+            continue;
+        m_uploadQueue << qMakePair(path, QString::fromLatin1(kBackupTarget));
+        ++added;
+    }
+    if (added == 0)
+        return tr("The backup files are no longer on the phone.");
+    m_queueTotal += added;
+    startNextTransfer();
+    return QString();
+}
+
 void MegaClient::startNextTransfer()
 {
     if (m_downloadJob || m_uploadJob)
@@ -557,6 +581,15 @@ void MegaClient::startNextTransfer()
         m_uploadJob->session = m_session;
         m_uploadJob->path = next.first;
         m_uploadJob->target = next.second;
+        if (next.second == QString::fromLatin1(kBackupTarget)) {
+            m_uploadJob->target = m_backupFolder;
+            for (int i = 0; i < m_nodes.size() && m_uploadJob->target.isEmpty(); ++i)
+                if (m_nodes.at(i).type == 1 && m_nodes.at(i).parent == m_rootHandle
+                        && m_nodes.at(i).name == QString::fromLatin1(kBackupFolder))
+                    m_uploadJob->target = m_nodes.at(i).handle;
+            if (m_uploadJob->target.isEmpty())
+                m_uploadJob->makeIn = m_rootHandle;
+        }
         m_uploadJob->name = fi.fileName();
         m_uploadJob->size = fi.size();
         m_downloading = true;
@@ -592,6 +625,11 @@ void MegaClient::cancelDownload()
 
 void MegaClient::runUpload(UploadJob *job)
 {
+    if (!job->makeIn.isEmpty()) {
+        job->error = megaCreateFolder(job->session, job->makeIn, QString::fromLatin1(kBackupFolder), &job->target);
+        if (!job->error.isEmpty())
+            return;
+    }
     job->error = megaUpload(job->session, job->path, job->target, &job->progress, &job->cancel, &job->handle);
 }
 
@@ -622,6 +660,8 @@ void MegaClient::onUploadDone()
     m_uploadJob = 0;
     if (!job)
         return;
+    if (!job->makeIn.isEmpty() && !job->target.isEmpty())
+        m_backupFolder = job->target;
     ++m_queueDone;
     if (job->error.isEmpty()) {
         m_downloadText = tr("Uploaded: %1").arg(job->name);

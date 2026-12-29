@@ -107,6 +107,8 @@ public:
     // Several items at once (handles from the list, or local file paths).
     Q_INVOKABLE void downloadMany(const QVariantList &handles);
     Q_INVOKABLE void uploadMany(const QVariantList &localPaths);
+    // Files of PhoneBackup into "Phone backup" in the Cloud Drive (made if missing); "" or why not.
+    Q_INVOKABLE QString uploadBackup(const QVariantList &localPaths);
     Q_INVOKABLE void trashItems(const QVariantList &handles);   // into the Rubbish bin, never permanent
     Q_INVOKABLE void restoreItems(const QVariantList &handles); // out of the Rubbish bin, to where they were
     Q_INVOKABLE void startMove(const QVariantList &handles);
@@ -188,10 +190,11 @@ private:
     LoginJob *m_loginJob;
     NodesJob *m_nodesJob;
     DownloadJob *m_downloadJob;
-    struct UploadJob { MegaSession session; QString path, target, name, error, handle; qint64 size; QAtomicInt progress, cancel; };
+    struct UploadJob { MegaSession session; QString path, target, makeIn, name, error, handle; qint64 size; QAtomicInt progress, cancel; };
     UploadJob *m_uploadJob;
     QFutureWatcher<void> m_uploadWatcher;
     static void runUpload(UploadJob *job);
+    QString m_backupFolder;        // made during this upload, not in m_nodes yet
     QFutureWatcher<void> m_loginWatcher;
     QFutureWatcher<void> m_nodesWatcher;
     QFutureWatcher<void> m_downloadWatcher;

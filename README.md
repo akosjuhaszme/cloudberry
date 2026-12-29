@@ -22,6 +22,14 @@ App menu > MEGA drive > *Show everything in the File Manager* adds a second driv
 - One download at a time; other requests wait for it. Documents that are folders inside (some iCloud `.pages`) can only be downloaded in the app.
 - The method comes from [Tendrive](https://github.com/zsavajji/tendrive) (MIT), which found out how BlackBerry's WebDAV client works.
 
+## Phone backup
+
+App menu (swipe down from the top) > *Phone backup* saves the phone's contacts (one `.vcf` file) and text messages (one `.xml` file) into `Documents/CloudBerry backup`, and uploads them to the folder *Phone backup* on MEGA if you ask for it. It only reads: nothing on the phone is changed. Not yet tried on a phone.
+
+- The files are not encrypted on the phone; MEGA encrypts them when they are uploaded.
+- Contacts come back by opening the `.vcf` file. Text messages cannot be put back on BlackBerry 10; the `.xml` file follows the format of the Android app *SMS Backup & Restore* (import not tried yet). Pictures in messages are not saved.
+- It asks for the permissions *Contacts* and *Text Messages*. Everything else in CloudBerry works without them.
+
 ## Dropbox and iCloud Drive
 
 Open them from the app menu (swipe down from the top) or the ⋮ menu. Browse, tap a file to download it, or select several. CloudBerry changes nothing there: no upload, move or delete.

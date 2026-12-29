@@ -78,6 +78,9 @@
     <asset path="assets">assets</asset>
     <permission system="true">run_native</permission>
     <permission>access_shared</permission>
+    <!-- Phone backup: read contacts and text messages, only when asked on its page. -->
+    <permission>access_pimdomain_contacts</permission>
+    <permission>access_sms_mms</permission>
     <!-- Lets the timer start cloudberry-headless; it runs shortly, then quits. -->
     <permission system="true">_sys_run_headless</permission>
     <permission>run_when_backgrounded</permission>

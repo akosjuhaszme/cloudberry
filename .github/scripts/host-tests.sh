@@ -28,3 +28,7 @@ g++ -std=c++11 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIC -g -fsan
     $src/CloudTree.cpp $src/DavServer.cpp $src/FileSource.cpp \
     $(pkg-config --cflags --libs Qt5Core Qt5Xml) -lpthread -o "$out/files"
 HOME="$out" "$out/files"
+# shellcheck disable=SC2046
+g++ -std=c++11 -Wall -Wextra -Werror -fPIC -g -fsanitize=address,undefined -I$src -Itests \
+    tests/test_backup.cpp $src/BackupFormat.cpp $(pkg-config --cflags --libs Qt5Core) -o "$out/backup"
+"$out/backup"
