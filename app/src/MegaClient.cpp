@@ -68,6 +68,8 @@ MegaClient::MegaClient(QObject *parent)
     m_session.masterKey = QByteArray::fromBase64(m_settings.value("session/key").toByteArray());
     m_session.userHandle = m_settings.value("session/user").toString();
     m_seenBackgroundLast = m_settings.value("background/last").toString();
+    if (m_settings.contains("background/memory"))
+        megaLog("last background run: " + m_settings.value("background/memory").toString());
     if (bb::cascades::Application::instance())
         connect(bb::cascades::Application::instance(), SIGNAL(fullscreen()), this, SLOT(onForeground()));
     if (loggedIn())
@@ -106,7 +108,7 @@ void MegaClient::onLogTick()
         const QString last = m_settings.value("background/last").toString();
         if (last != m_seenBackgroundLast) {
             m_seenBackgroundLast = last;
-            megaLog("background run seen, reloading the list");
+            megaLog("background run seen (" + m_settings.value("background/memory").toString() + "), reloading the list");
             refresh();
         }
     }
