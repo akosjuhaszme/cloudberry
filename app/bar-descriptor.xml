@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>com.github.akosjuhaszme.cloudberry</id>
     <name>CloudBerry</name>
-    <versionNumber>0.9.1</versionNumber>
+    <versionNumber>0.9.2</versionNumber>
     <!-- Without this the packager silently drops entryPoint and invoke-target. -->
     <platformVersion>10.3.0</platformVersion>
     <buildId>1</buildId>
@@ -60,6 +60,9 @@
     <asset path="assets">assets</asset>
     <permission system="true">run_native</permission>
     <permission>access_shared</permission>
+    <!-- Phone backup: read contacts and text messages, only when asked on its page. -->
+    <permission>access_pimdomain_contacts</permission>
+    <permission>access_sms_mms</permission>
     <!-- Lets the timer start cloudberry-headless; it runs shortly, then quits. -->
     <permission system="true">_sys_run_headless</permission>
     <permission>run_when_backgrounded</permission>

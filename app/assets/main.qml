@@ -30,6 +30,10 @@ NavigationPane {
             source: "asset:///CloudPage.qml"
         },
         ComponentDefinition {
+            id: backupPageDefinition
+            source: "asset:///BackupPage.qml"
+        },
+        ComponentDefinition {
             id: logPageDefinition
             source: "asset:///LogPage.qml"
         },
@@ -107,6 +111,10 @@ NavigationPane {
             ActionItem {
                 title: qsTr("MEGA drive")
                 onTriggered: nav.push(drivePageDefinition.createObject())
+            },
+            ActionItem {
+                title: qsTr("Phone backup")
+                onTriggered: nav.push(backupPageDefinition.createObject())
             },
             ActionItem {
                 title: qsTr("Log")
