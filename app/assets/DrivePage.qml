@@ -23,7 +23,7 @@ Page {
         rightPadding: ui.du(2)
         topPadding: ui.du(2)
         Label {
-            text: qsTr("Mark folders or files as “Always available” (hold an item, or select several). They are copied to the phone and appear in the File Manager under MEGA, also offline. New files you put into a marked folder on the phone are uploaded, and files you edit on the phone go up as a new MEGA version. If a file changed on both sides, both copies are kept. Nothing is deleted on either side.")
+            text: qsTr("Mark folders or files as “Always available” (hold an item, or select several). They are copied to the phone and appear in the File Manager under MEGA offline, also without a network. New files you put into a marked folder on the phone are uploaded, and files you edit on the phone go up as a new MEGA version. If a file changed on both sides, both copies are kept. Nothing is deleted on either side.")
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SmallText
         }
@@ -33,7 +33,7 @@ Page {
                 orientation: LayoutOrientation.LeftToRight
             }
             Label {
-                text: qsTr("Show in the File Manager (needs root)")
+                text: qsTr("Show MEGA offline in the File Manager (needs root)")
                 multiline: true
                 verticalAlignment: VerticalAlignment.Center
                 layoutProperties: StackLayoutProperties {
@@ -99,7 +99,7 @@ Page {
             title: qsTr("Everything, without copies")
         }
         Label {
-            text: qsTr("Shows all of your MEGA, Dropbox and iCloud Drive in the File Manager as a second drive, %1. Folders are listed when you open them and a file is downloaded only when you tap it, so the phone must be online. Read-only for now. A small background service stays running while this is on. Switching it restarts the File Manager's own cloud service (BlackBerry Link uses it too).").arg(_files.name)
+            text: qsTr("Dropbox, iCloud and MEGA each get their own entry in the File Manager, as far as you are signed in. Folders are listed when you open them and a file is downloaded only when you tap it, so the phone must be online. Read-only for now. A small background service stays running while this is on. Switching it restarts the File Manager's own cloud service (BlackBerry Link uses it too).")
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SmallText
         }
@@ -110,7 +110,7 @@ Page {
                 orientation: LayoutOrientation.LeftToRight
             }
             Label {
-                text: qsTr("Show everything in the File Manager (needs root)")
+                text: qsTr("Show the clouds in the File Manager (needs root)")
                 multiline: true
                 verticalAlignment: VerticalAlignment.Center
                 layoutProperties: StackLayoutProperties {

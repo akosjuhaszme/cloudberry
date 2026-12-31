@@ -440,15 +440,29 @@ static QString runRoot(const QString &script)
     return proc.exitCode() == 0 ? QString() : QObject::tr("The root command failed: %1").arg(err.left(200));
 }
 
+static bool oldLink()
+{
+    const QFileInfo link(QString::fromLatin1(kDriveOldPublic));
+    return link.isSymLink() && link.symLinkTarget() == QString::fromLatin1(kDriveRoot);
+}
+
+static QString withoutEntry()
+{
+    QString script = QString("rm -f %1 %2\nif [ -L %3 ]; then rm -f %3; fi\n")
+        .arg(QString::fromLatin1(kDriveOldPps), QString::fromLatin1(kDrivePps), QString::fromLatin1(kDrivePublic));
+    if (oldLink())
+        script += QString("rm -f %1\n").arg(QString::fromLatin1(kDriveOldPublic));
+    return script;
+}
+
 QString driveRegister()
 {
     QDir().mkpath(QString::fromLatin1(kDriveRoot));
-    const QString script = QString(
-        "rm -f %2\n"
-        "ln -s %1 %2\n"
+    const QString script = withoutEntry() + QString(
+        "if [ ! -e %2 ] && [ ! -L %2 ]; then ln -s %1 %2; fi\n"
         "cat > %3 <<'EOF'\n"
-        "name::CloudBerry\n"
-        "display_label::MEGA\n"
+        "name::MEGA offline\n"
+        "display_label::MEGA offline\n"
         "mount::%1\n"
         "public::%2\n"
         "online::true\n"
@@ -465,9 +479,7 @@ QString driveRegister()
 QString driveUnregister()
 {
     // Only the File Manager entry and the link go; the copies on the phone stay.
-    const QString script = QString("rm -f %1\nrm -f %2\n")
-        .arg(QString::fromLatin1(kDrivePps), QString::fromLatin1(kDrivePublic));
-    return runRoot(script);
+    return runRoot(withoutEntry());
 }
 
 bool driveRegistered()
@@ -476,14 +488,19 @@ bool driveRegistered()
     return QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink() && QFileInfo(QString::fromLatin1(kDrivePps)).exists();
 }
 
-bool driveRestore()
+bool driveWanted()
 {
     // Switching the drive off removes the link, so the link says what the user wants.
-    if (!QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink() || driveRegistered())
+    return QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink() || oldLink();
+}
+
+bool driveRestore()
+{
+    if (!driveWanted() || driveRegistered())
         return false;
     const QString error = driveRegister();
     const bool back = error.isEmpty() && driveRegistered();
-    megaLog(back ? QString("drive: shown in the File Manager again (the phone had forgotten it)")
+    megaLog(back ? QString("drive: shown in the File Manager again")
                  : "drive: could not be shown in the File Manager again: " + (error.isEmpty() ? QString("no entry") : error));
     return back;
 }

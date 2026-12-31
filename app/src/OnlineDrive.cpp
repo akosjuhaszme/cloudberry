@@ -3,6 +3,7 @@
 #include "AppleCrypto.h"
 #include "BackgroundTimer.h"
 #include "DavServer.h"
+#include "DriveSync.h"
 #include "FileSource.h"
 #include "MegaApi.h"
 
@@ -21,15 +22,11 @@ OnlineDrive::OnlineDrive(QObject *parent)
     : QObject(parent), m_invoke(new bb::system::InvokeManager(this))
     , m_timer(new BackgroundTimer("com.github.akosjuhaszme.cloudberry.files.timer", kTarget, "files/timerFor", this))
     , m_task(Resume), m_on(m_settings.value("files/on").toBool()), m_busy(false)
+    , m_accounts(filesAccounts())
 {
     connect(&m_watcher, SIGNAL(finished()), this, SLOT(onDone()));
     if (m_on) // after the other timer request of this app (MegaClient)
         QTimer::singleShot(8000, this, SLOT(resume()));
-}
-
-QString OnlineDrive::name() const
-{
-    return QString::fromLatin1(kFilesName);
 }
 
 // Runs on a worker thread.
@@ -50,6 +47,7 @@ QString OnlineDrive::work(int task, const QByteArray &secret)
         return tr("The background service did not start.");
     if (task == Resume && filesRegistered())
         return QString();
+    driveRestore(); // before the entry "MEGA" takes the old place of the copies
     return filesRegister(secret, true); // the client keeps a drive broken whose server it did not find
 }
 
@@ -82,10 +80,26 @@ void OnlineDrive::resume()
     start(Resume);
 }
 
+// Each signed-in cloud has an entry: follow a sign-in or sign-out in the app.
+void OnlineDrive::refresh()
+{
+    const QStringList now = filesAccounts();
+    if (m_busy || now == m_accounts)
+        return;
+    m_accounts = now;
+    if (m_on)
+        start(Resume);
+}
+
 void OnlineDrive::setOn(bool on)
 {
     if (m_busy || on == m_on)
         return;
+    if (on && filesAccounts().isEmpty()) {
+        m_status = tr("Sign in to a cloud first.");
+        emit changed();
+        return;
+    }
     if (on) {
         const std::string random = randomBytes(16);
         if (random.empty()) {
@@ -98,7 +112,7 @@ void OnlineDrive::setOn(bool on)
     m_on = on;
     m_settings.setValue("files/on", on);
     m_settings.sync();
-    m_status = on ? tr("Adding the drive…") : tr("Removing the drive…");
+    m_status = on ? tr("Adding the clouds…") : tr("Removing the clouds…");
     start(on ? TurnOn : TurnOff);
 }
 
@@ -117,16 +131,17 @@ void OnlineDrive::onDone()
         m_status = error;
     } else if (m_task == TurnOn) {
         m_timer->apply(kMinutes);
-        m_status = tr("Done. Close the File Manager if it is open, then open it again: the drive is called %1.").arg(name());
+        m_status = tr("Done. Close the File Manager if it is open, then open it again: %1.").arg(filesAccounts().join(", "));
         megaLog("online drive: on");
     } else if (m_task == TurnOff) {
         m_timer->apply(0);
-        m_status = error.isEmpty() ? tr("The drive was removed.") : error;
+        m_status = error.isEmpty() ? tr("Removed from the File Manager.") : error;
         megaLog("online drive: off");
     } else {
         m_status = error;
     }
     emit changed();
+    refresh();
 }
 
 QString OnlineDrive::logText() const

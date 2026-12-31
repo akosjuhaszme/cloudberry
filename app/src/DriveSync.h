@@ -25,8 +25,12 @@
 // - A file deleted on one side is not deleted on the other, and not copied back.
 
 static const char *const kDriveRoot = "/accounts/1000/shared/misc/MEGA";
-static const char *const kDrivePublic = "/accounts/1000/shared/MEGA";
-static const char *const kDrivePps = "/pps/system/filesystem/remote/CloudBerry";
+// The entry "MEGA offline" of the File Manager: the copies, which open without a network.
+static const char *const kDrivePublic = "/accounts/1000/shared/MEGA-offline";
+static const char *const kDrivePps = "/pps/system/filesystem/remote/MEGA-offline";
+// Until 0.11.0. The entry "MEGA" is now all of MEGA, online (FileSource).
+static const char *const kDriveOldPublic = "/accounts/1000/shared/MEGA";
+static const char *const kDriveOldPps = "/pps/system/filesystem/remote/CloudBerry";
 
 struct DriveJob {
     MegaSession session;
@@ -78,5 +82,7 @@ bool driveRegistered();
 // The File Manager forgets the drive when the phone restarts. If the user had switched it
 // on, this shows it again; otherwise it does nothing. True if it was missing and is back.
 bool driveRestore();
+// The user has switched the entry on, whether or not the File Manager still knows it.
+bool driveWanted();
 
 #endif
