@@ -15,13 +15,13 @@
 
 #include <unistd.h>
 
-static const char *const kTarget = "com.github.akosjuhaszme.cloudberry.files"; // see bar-descriptor.xml
+static const char *const kOldService = "old"; // work(): start again, with the new service
 static const int kMinutes = 30; // the timer only matters after a restart of the phone
 
 OnlineDrive::OnlineDrive(QObject *parent)
     : QObject(parent), m_invoke(new bb::system::InvokeManager(this))
-    , m_timer(new BackgroundTimer("com.github.akosjuhaszme.cloudberry.files.timer", kTarget, "files/timerFor", this))
-    , m_task(Resume), m_on(m_settings.value("files/on").toBool()), m_busy(false)
+    , m_timer(new BackgroundTimer("com.github.akosjuhaszme.cloudberry.files.timer", kFilesTarget, "files/timerFor", this))
+    , m_task(Resume), m_on(m_settings.value("files/on").toBool()), m_busy(false), m_replaced(false)
     , m_accounts(filesAccounts())
 {
     connect(&m_watcher, SIGNAL(finished()), this, SLOT(onDone()));
@@ -45,6 +45,8 @@ QString OnlineDrive::work(int task, const QByteArray &secret)
     }
     if (!up)
         return tr("The background service did not start.");
+    if (DavServer::endOld(kFilesPort, secret))
+        return QString::fromLatin1(kOldService);
     if (task == Resume && filesRegistered())
         return QString();
     driveRestore(); // before the entry "MEGA" takes the old place of the copies
@@ -54,7 +56,7 @@ QString OnlineDrive::work(int task, const QByteArray &secret)
 void OnlineDrive::startService()
 {
     bb::system::InvokeRequest request;
-    request.setTarget(QString::fromLatin1(kTarget));
+    request.setTarget(QString::fromLatin1(kFilesTarget));
     request.setAction("bb.action.system.TIMER_FIRED");
     request.setMimeType("application/vnd.blackberry.system.event.TIMER_FIRED");
     bb::system::InvokeTargetReply *reply = m_invoke->invoke(request);
@@ -118,8 +120,16 @@ void OnlineDrive::setOn(bool on)
 
 void OnlineDrive::onDone()
 {
-    const QString error = m_watcher.result();
+    QString error = m_watcher.result();
     m_busy = false;
+    if (error == QLatin1String(kOldService)) {
+        if (!m_replaced) {
+            m_replaced = true;
+            start(m_task);
+            return;
+        }
+        error = tr("The background service of the previous version is still running. Restart the phone.");
+    }
     if (!error.isEmpty())
         megaLog("online drive: " + error);
     if (m_task == TurnOn && !error.isEmpty()) {

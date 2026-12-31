@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "HeadlessRunner.h"
+#include "DavServer.h"
+#include "FileSource.h"
 #include "MemoryLimit.h"
 
 #include <QCoreApplication>
@@ -7,6 +9,8 @@
 #include <QSettings>
 #include <QTimer>
 #include <QtCore/QtConcurrentRun>
+#include <bb/system/InvokeManager>
+#include <bb/system/InvokeRequest>
 #include <unistd.h>
 
 static const int kStopSeconds = 70;   // ask the transfer to stop (running time)
@@ -34,11 +38,26 @@ static void runJob(DriveJob *job)
     driveRun(job);
 }
 
+// After an update of the app the service of the old version still runs until someone ends
+// it. The new one puts the entries right by itself; if this start fails, its timer starts it.
+static void updateFilesService(const QSettings &settings, QObject *parent)
+{
+    if (!settings.value("files/on").toBool()
+        || !DavServer::endOld(kFilesPort, settings.value("files/secret").toByteArray()))
+        return;
+    bb::system::InvokeRequest request;
+    request.setTarget(QString::fromLatin1(kFilesTarget));
+    request.setAction("bb.action.system.TIMER_FIRED");
+    request.setMimeType("application/vnd.blackberry.system.event.TIMER_FIRED");
+    (new bb::system::InvokeManager(parent))->invoke(request);
+}
+
 void HeadlessRunner::start()
 {
     QSettings settings;
     settings.setValue("background/memory", memoryLimitText()); // the app writes it in its log
     driveRestore(); // after a restart of the phone
+    updateFilesService(settings, this);
     m_job = driveJobFromSettings(settings);
     if (!m_job) {
         finish(QObject::tr("nothing to do (signed out, or nothing marked)"));

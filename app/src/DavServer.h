@@ -53,6 +53,9 @@ public:
 
     // For the app: is the server there, and stop it. Blocks for a moment.
     static bool ask(int port, const QByteArray &secret, const char *method);
+    // An update of the app does not end a service that is already running. Ends one of
+    // another build; true if there was one, so a new one has to be started. Blocks.
+    static bool endOld(int port, const QByteArray &secret);
 
 private:
     void propfind(int fd, const QStringList &path, bool children);

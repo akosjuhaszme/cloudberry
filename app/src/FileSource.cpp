@@ -171,12 +171,20 @@ static QStringList allNames()
 static bool ourLink(const QString &name)
 {
     const QFileInfo link(kShared + name);
-    return link.isSymLink() && link.symLinkTarget().contains(QLatin1String(kClient)) && link.symLinkTarget().endsWith("/fs/mounts/" + name);
+    return link.isSymLink() && link.symLinkTarget().contains(QLatin1String(kClient)) && link.symLinkTarget().endsWith("/" + name);
+}
+
+// What 0.10 and 0.11 left. The name is only ours, so it does not matter how it looks.
+static bool oldEntry()
+{
+    return QFileInfo(QString(kShared) + kOldName).isSymLink() || QFileInfo(QString(kRecords) + kOldName).exists();
 }
 
 // Something of another app has this name, BlackBerry's own Dropbox entry for example.
 static bool taken(const QString &name)
 {
+    if (name == QLatin1String(kOldName))
+        return false;
     const QFileInfo link(kShared + name);
     if (link.isSymLink() ? !ourLink(name) : link.exists())
         return true;
@@ -186,6 +194,8 @@ static bool taken(const QString &name)
 
 static QString apply(const QByteArray &secret, const QStringList &accounts, bool restartClient)
 {
+    // A client that still has the old list would bring the old entry back.
+    restartClient = restartClient || oldEntry();
     QStringList names, gone;
     const QStringList all = allNames();
     for (int i = 0; i < all.size(); ++i) {
@@ -269,6 +279,8 @@ QString filesUnregister()
 
 bool filesRegistered()
 {
+    if (oldEntry())
+        return false;
     const QStringList accounts = filesAccounts(), all = allNames();
     for (int i = 0; i < all.size(); ++i) {
         const QString &name = all.at(i);
