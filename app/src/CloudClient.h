@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+class CodePage;
 namespace bb { namespace system { class InvokeManager; } }
 
 // The page for Dropbox and iCloud Drive: sign in, browse, download. It shows one of the
@@ -31,6 +32,8 @@ class CloudClient : public QObject
     Q_PROPERTY(bool hasAppKey READ hasAppKey NOTIFY changed)
     Q_PROPERTY(QString authUrl READ authUrl NOTIFY changed)
     Q_PROPERTY(QString authImage READ authImage NOTIFY changed)
+    // True if authImage leads to the page that the phone itself serves (CodePage).
+    Q_PROPERTY(bool authLocal READ authLocal NOTIFY changed)
     // iCloud: Apple waits for the six-digit code.
     Q_PROPERTY(bool needCode READ needCode NOTIFY changed)
     Q_PROPERTY(QString account READ account NOTIFY changed)
@@ -52,6 +55,7 @@ public:
     bool hasAppKey() const { return !appKey().isEmpty(); }
     QString authUrl() const { return m_authUrl; }
     QString authImage() const { return m_authImage; }
+    bool authLocal() const { return m_authLocal; }
     bool needCode() const { return m_current == Icloud && !m_appleSignIn.isEmpty(); }
     QString account() const { return m_settings.value("icloud/account").toString(); }
     bool downloading() const { return m_download != 0; }
@@ -71,10 +75,13 @@ public:
     Q_INVOKABLE void startDropbox();
     Q_INVOKABLE void openAuthUrl();
     Q_INVOKABLE void shareAuthUrl();
+    Q_INVOKABLE void showDirectCode(); // the other device is not on this Wi-Fi
+    Q_INVOKABLE void pasteDropboxCode();
     Q_INVOKABLE void finishDropbox(const QString &code);
 
     Q_INVOKABLE void signInApple(const QString &account, const QString &password);
     Q_INVOKABLE void appleCode(const QString &code);
+    Q_INVOKABLE void appleNewCode();
     Q_INVOKABLE void appleSms();
     Q_INVOKABLE void cancelSignIn();
 
@@ -89,10 +96,12 @@ private Q_SLOTS:
     void onProgressTick();
     void onShareArmed();
     void onOpenAnswered();
+    void onCodeArrived(const QString &code);
+    void onForeground();
 
 private:
     enum Service { Dropbox, Icloud, Services };
-    enum Task { List, SignOut, DropboxCode, AppleSignIn, AppleCode, AppleSms };
+    enum Task { List, SignOut, DropboxCode, AppleSignIn, AppleCode, AppleNewCode, AppleSms };
     struct Folder {
         CloudEntry self;
         QList<CloudEntry> entries;
@@ -146,6 +155,8 @@ private:
     void endAppleSignIn();
     void endDropboxSignIn();
     void showAuth(const QString &url);
+    void drawQr(const QString &text);
+    void askApple(Task task, const QString &text);
     void nextDownload();
     QString prefix() const;
 
@@ -161,6 +172,11 @@ private:
     QString m_downloadText, m_lastDownload, m_lastError;
     QTimer m_progressTimer;
     QString m_authUrl, m_authImage;
+    CodePage *m_codePage;
+    bool m_authLocal;
+    QString m_waitingCode;  // came from the page while another job ran
+    bool m_inBrowser;       // Dropbox was opened in this phone's browser
+    QString m_clipBefore;   // what was on the clipboard then
     QVariantMap m_appleSignIn; // the unfinished sign-in
     QString m_applePassword;   // kept in memory until the code is entered
     bb::system::InvokeManager *m_invoke;

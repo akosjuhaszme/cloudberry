@@ -83,6 +83,20 @@ Page {
             visible: _cloud.status != ""
             multiline: true
         }
+        // At the top folder: the way into the File Manager.
+        Button {
+            text: qsTr("Show in the File Manager (needs root)")
+            horizontalAlignment: HorizontalAlignment.Fill
+            visible: _cloud.signedIn && !_cloud.canGoUp && !_files.on
+            enabled: !_files.busy
+            onClicked: _files.setOn(true)
+        }
+        Label {
+            text: _files.status
+            visible: _cloud.signedIn && !_cloud.canGoUp && _files.status != ""
+            multiline: true
+            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+        }
         ActivityIndicator {
             running: _cloud.busy || _cloud.downloading
             visible: _cloud.busy || _cloud.downloading
@@ -125,7 +139,8 @@ Page {
                 Container {
                     visible: _cloud.service == "dropbox" && _cloud.authUrl != ""
                     Label {
-                        text: qsTr("1. Open the Dropbox page on another phone or computer: scan this code, or send the link to yourself. This phone's browser may be too old for it.\n2. Sign in there and allow CloudBerry.\n3. Type the code that Dropbox shows. Capital and small letters matter.")
+                        text: _cloud.authLocal ? qsTr("Scan this with another phone on the same Wi-Fi. The page that opens leads to Dropbox; paste the code from Dropbox there, and this phone does the rest. Nothing to type here.")
+                            : qsTr("Scan this with another phone, allow CloudBerry at Dropbox, then enter the code it shows here. With Wi-Fi switched on you do not need to type it.")
                         multiline: true
                     }
                     ImageView {
@@ -135,6 +150,16 @@ Page {
                         scalingMethod: ScalingMethod.AspectFit
                         preferredWidth: 700
                         preferredHeight: 700
+                    }
+                    Button {
+                        text: qsTr("The other phone is not on this Wi-Fi")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        visible: _cloud.authLocal
+                        onClicked: _cloud.showDirectCode()
+                    }
+                    Label {
+                        text: qsTr("Or without another phone: open Dropbox in this phone's browser, copy the code and come back. CloudBerry takes it from the clipboard. The browser may be too old for Dropbox.")
+                        multiline: true
                     }
                     Container {
                         layout: StackLayout {
@@ -149,9 +174,15 @@ Page {
                             onClicked: _cloud.openAuthUrl()
                         }
                     }
+                    Button {
+                        text: qsTr("Paste the code")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        enabled: !_cloud.busy
+                        onClicked: _cloud.pasteDropboxCode()
+                    }
                     TextField {
                         id: dropboxCodeField
-                        hintText: qsTr("Code from Dropbox")
+                        hintText: qsTr("Or type the code from Dropbox")
                         // No capital letters or corrections by the phone.
                         inputMode: TextFieldInputMode.Url
                         input.submitKey: SubmitKey.Submit
@@ -219,6 +250,12 @@ Page {
                         horizontalAlignment: HorizontalAlignment.Fill
                         enabled: !_cloud.busy
                         onClicked: cloudPage.sendAppleCode()
+                    }
+                    Button {
+                        text: qsTr("Show a new code on my devices")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        enabled: !_cloud.busy
+                        onClicked: _cloud.appleNewCode()
                     }
                     Button {
                         text: qsTr("No code? Get a text message")

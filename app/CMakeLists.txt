@@ -28,9 +28,9 @@ add_library(cloudcore STATIC src/MegaApi.cpp src/MegaCrypto.cpp src/DriveSync.cp
 target_include_directories(cloudcore PUBLIC src)
 target_link_libraries(cloudcore PUBLIC mbedtls_bundled)
 
-qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h src/CloudClient.h src/BackgroundTimer.h src/OnlineDrive.h src/PhoneBackup.h)
+qt4_wrap_cpp(MOC_SOURCES src/MegaClient.h src/CloudClient.h src/BackgroundTimer.h src/OnlineDrive.h src/PhoneBackup.h src/CodePage.h)
 add_executable(cloudberry src/main.cpp src/MegaClient.cpp src/BackgroundTimer.cpp src/LocalFiles.cpp
-    src/CloudClient.cpp src/OnlineDrive.cpp src/PhoneBackup.cpp src/BackupFormat.cpp ../third_party/qrcodegen/qrcodegen.c ${MOC_SOURCES})
+    src/CloudClient.cpp src/CodePage.cpp src/OnlineDrive.cpp src/PhoneBackup.cpp src/BackupFormat.cpp ../third_party/qrcodegen/qrcodegen.c ${MOC_SOURCES})
 target_include_directories(cloudberry PRIVATE src ../third_party/qrcodegen)
 # Dropbox's app key is public by design (OAuth with PKCE, no secret), but it belongs to
 # whoever builds the app: CI passes it in. Without it the app asks for a key.
@@ -40,7 +40,7 @@ else()
     message(WARNING "No DROPBOX_APP_KEY: Dropbox will ask for an app key")
 endif()
 target_link_libraries(cloudberry PRIVATE cloudcore
-    bbcascades bbcascadespickers bbsystem bbdata bbpim bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
+    bbcascades bbcascadespickers bps bbsystem bbdata bbpim bb QtDeclarative QtScript QtSvg QtSql QtXmlPatterns QtGui QtNetwork socket QtCore)
 
 qt4_wrap_cpp(HEADLESS_MOC src/HeadlessRunner.h)
 add_executable(cloudberry-headless src/headless.cpp src/HeadlessRunner.cpp ${HEADLESS_MOC})

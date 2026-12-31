@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "CloudClient.h"
 #include "CloudStore.h"
+#include "CodePage.h"
 #include "DropboxApi.h"
 #include "IcloudDrive.h"
 #include "LocalFiles.h"
@@ -15,8 +16,10 @@
 #include <QUrl>
 #include <QVector>
 #include <QtCore/QtConcurrentRun>
+#include <bb/cascades/Application>
 #include <bb/cascades/Invocation>
 #include <bb/cascades/InvokeQuery>
+#include <bb/system/Clipboard>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
 #include <bb/system/InvokeTargetReply>
@@ -56,8 +59,10 @@ void CloudClient::runJob(Job *job)
     } else {
         AppleSession apple(&http, job->before);
         job->outcome = job->task == AppleSignIn ? apple.signIn(job->account, job->password)
-                     : job->task == AppleSms ? apple.sendSms() : apple.submitCode(job->code, job->password);
+                     : job->task == AppleSms ? apple.sendSms()
+                     : job->task == AppleNewCode ? apple.newCode() : apple.submitCode(job->code, job->password);
         job->error = apple.error();
+        megaLog("icloud: " + apple.trace().join(", "));
         job->state = apple.state();
     }
     job->password.fill('x');
@@ -77,12 +82,15 @@ void CloudClient::runDownload(Download *job)
 
 CloudClient::CloudClient(QObject *parent)
     : QObject(parent), m_current(Dropbox), m_job(0), m_download(0), m_total(0), m_done(0), m_failed(0),
+      m_codePage(new CodePage(this)), m_authLocal(false), m_inBrowser(false),
       m_invoke(new bb::system::InvokeManager(this))
 {
     connect(&m_jobWatcher, SIGNAL(finished()), this, SLOT(onJobDone()));
     connect(&m_downloadWatcher, SIGNAL(finished()), this, SLOT(onDownloadDone()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
+    connect(m_codePage, SIGNAL(codeArrived(QString)), this, SLOT(onCodeArrived(QString)));
+    connect(bb::cascades::Application::instance(), SIGNAL(fullscreen()), this, SLOT(onForeground()));
     for (int i = 0; i < Services; ++i) {
         m_sides[i].state = cloudLoadState(serviceId(Service(i)));
         m_sides[i].signedIn = m_settings.value(serviceId(Service(i)) + "/on").toBool() && !m_sides[i].state.isEmpty();
@@ -292,7 +300,7 @@ void CloudClient::onJobDone()
         else if (!job->state.value("phone").toMap().isEmpty())
             say(s, tr("Apple sent a text message. Enter the code from it; a code shown on a device does not work now."));
         else
-            say(s, tr("Apple accepted the password and asked your devices. Waiting for the code."));
+            say(s, tr("Apple accepted the password and asked your devices. Enter the newest code; an older one no longer works."));
     } else {
         if (job->task == AppleSignIn)
             endAppleSignIn();
@@ -302,6 +310,11 @@ void CloudClient::onJobDone()
     }
     delete job;
     emit itemsChanged();
+    if (!m_waitingCode.isEmpty()) {
+        const QString code = m_waitingCode;
+        m_waitingCode.clear();
+        finishDropbox(code);
+    }
     load(false); // a folder that was opened meanwhile, or the first one after signing in
     emit changed();
 }
@@ -369,12 +382,32 @@ void CloudClient::startDropbox()
 void CloudClient::showAuth(const QString &url)
 {
     m_authUrl = url;
+    m_inBrowser = false;
+    // On a Wi-Fi the code leads to a page on this phone where the answer can be pasted.
+    const QString address = CodePage::wifiAddress();
+    m_authLocal = !address.isEmpty() && m_codePage->open(address, url);
+    drawQr(m_authLocal ? QString("http://%1:%2%3").arg(address).arg(m_codePage->serverPort()).arg(m_codePage->path()) : url);
+    megaLog(QString("dropbox: sign-in page ") + (m_authLocal ? "on the Wi-Fi" : "without Wi-Fi"));
+}
+
+void CloudClient::showDirectCode()
+{
+    if (m_authUrl.isEmpty())
+        return;
+    m_codePage->close();
+    m_authLocal = false;
+    drawQr(m_authUrl);
+    emit changed();
+}
+
+void CloudClient::drawQr(const QString &address)
+{
     m_authImage.clear();
     QDir home(QDir::homePath());
     const QStringList old = home.entryList(QStringList("signin-*.png"), QDir::Files);
     for (int i = 0; i < old.size(); ++i)
         home.remove(old.at(i));
-    const QByteArray text = url.toLatin1();
+    const QByteArray text = address.toLatin1();
     QVector<uint8_t> temp(qrcodegen_BUFFER_LEN_MAX), qr(qrcodegen_BUFFER_LEN_MAX);
     if (!qrcodegen_encodeText(text.constData(), temp.data(), qr.data(), qrcodegen_Ecc_LOW,
                               qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX, qrcodegen_Mask_AUTO, true))
@@ -387,7 +420,7 @@ void CloudClient::showAuth(const QString &url)
             if (qrcodegen_getModule(qr.data(), x / scale, y / scale))
                 img.setPixel(border * scale + x, border * scale + y, 0xff000000);
     // A new name each time, the image view keeps old pictures by name.
-    const QString path = QDir::homePath() + "/signin-" + QString::number(QDateTime::currentDateTime().toTime_t()) + ".png";
+    const QString path = QDir::homePath() + "/signin-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".png";
     if (img.save(path, "PNG"))
         m_authImage = QUrl::fromLocalFile(path).toString();
 }
@@ -396,6 +429,10 @@ void CloudClient::endDropboxSignIn()
 {
     if (!m_authImage.isEmpty())
         QFile::remove(QUrl(m_authImage).toLocalFile());
+    m_codePage->close();
+    m_authLocal = m_inBrowser = false;
+    m_clipBefore.clear();
+    m_waitingCode.clear();
     m_authUrl.clear();
     m_authImage.clear();
     m_settings.remove("dropbox/url");
@@ -403,8 +440,46 @@ void CloudClient::endDropboxSignIn()
     m_settings.sync();
 }
 
+static QString clipboardCode()
+{
+    return CodePage::cleanCode(QString::fromUtf8(bb::system::Clipboard().value("text/plain")));
+}
+
+void CloudClient::onCodeArrived(const QString &code)
+{
+    if (m_job)
+        m_waitingCode = code; // onJobDone() goes on
+    else
+        finishDropbox(code);
+}
+
+// Back from the phone's browser: a code copied there is taken over by itself.
+void CloudClient::onForeground()
+{
+    if (!m_inBrowser || m_authUrl.isEmpty() || m_job)
+        return;
+    const QString code = clipboardCode();
+    if (code.isEmpty() || code == m_clipBefore)
+        return;
+    m_inBrowser = false;
+    finishDropbox(code);
+}
+
+void CloudClient::pasteDropboxCode()
+{
+    const QString code = clipboardCode();
+    if (!code.isEmpty()) {
+        finishDropbox(code);
+        return;
+    }
+    say(Dropbox, tr("There is no Dropbox code on the clipboard. Copy all of it first."));
+    emit changed();
+}
+
 void CloudClient::openAuthUrl()
 {
+    m_clipBefore = clipboardCode();
+    m_inBrowser = true;
     bb::system::InvokeRequest request;
     request.setTarget("sys.browser");
     request.setAction("bb.action.OPEN");
@@ -495,15 +570,25 @@ void CloudClient::appleCode(const QString &code)
     start(job);
 }
 
-void CloudClient::appleSms()
+void CloudClient::askApple(Task task, const QString &text)
 {
     if (m_job || m_appleSignIn.isEmpty())
         return;
-    Job *job = newJob(AppleSms);
+    Job *job = newJob(task);
     job->service = Icloud;
     job->before = m_appleSignIn;
-    say(Icloud, tr("Asking for a text message…"));
+    say(Icloud, text);
     start(job);
+}
+
+void CloudClient::appleSms()
+{
+    askApple(AppleSms, tr("Asking for a text message…"));
+}
+
+void CloudClient::appleNewCode()
+{
+    askApple(AppleNewCode, tr("Asking your devices for a new code…"));
 }
 
 void CloudClient::endAppleSignIn()

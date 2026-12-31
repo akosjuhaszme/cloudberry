@@ -238,8 +238,9 @@ static void testDropbox()
 
 struct FakeApple : public Fake {
     bool badCookies, ended, protection;
+    int refuseInit, refuseLogin; // this many times
     QByteArray zip;
-    FakeApple() : badCookies(false), ended(false), protection(false) {}
+    FakeApple() : badCookies(false), ended(false), protection(false), refuseInit(0), refuseLogin(0) {}
 
     virtual TlsHttpResult request(const char *method, const std::string &host, const std::string &path,
                                   const std::vector<std::string> &headers, const std::string &body, TlsSink sink, void *ctx)
@@ -254,6 +255,12 @@ struct FakeApple : public Fake {
         CHECK(all.count("Content-Type:") == 1);
 
         if (host == "idmsa.apple.com") {
+            if (p.endsWith("/authorize/signin"))
+                return answer(200, "<html></html>");
+            if (p.endsWith("/signin/init") && refuseInit > 0) {
+                --refuseInit;
+                return answer(400, "{\"serviceErrors\":[{\"code\":\"-900007\"}]}");
+            }
             if (p.endsWith("/signin/init"))
                 return answer(200, "{\"iteration\":1000,\"salt\":\"" + QByteArray::fromHex(kSalt).toBase64() + "\",\"protocol\":\"s2k\",\"b\":\""
                               + QByteArray::fromHex(kB2k).toBase64() + "\",\"c\":\"c-1\"}",
@@ -281,6 +288,10 @@ struct FakeApple : public Fake {
             if (p.endsWith("/requestWebAccessState"))
                 return answer(200, protection ? "{\"isICDRSDisabled\":true}" : "{}");
             CHECK(p.endsWith("/accountLogin") && b.contains("token-2") && b.contains("trust-1"));
+            if (refuseLogin > 0) {
+                --refuseLogin;
+                return answer(421, "{}");
+            }
             if (ended)
                 return answer(421, "{}");
             badCookies = false;
@@ -333,13 +344,30 @@ static void testIcloud()
     FakeApple apple;
     AppleSession first(&apple, QVariantMap());
     CHECK(first.signIn("me@example.com", "secret") == AppleSession::NeedCode);
-    CHECK(first.submitCode("000000", "secret") == AppleSession::Failed && first.error() == "Wrong code.");
+    CHECK(first.submitCode("000000", "secret") == AppleSession::Failed && first.error().startsWith("Wrong code."));
     AppleSession second(&apple, first.state());
     CHECK(second.sendSms() == AppleSession::NeedCode);
     CHECK(second.submitCode("123456", "secret") == AppleSession::Ok);
     CHECK(!cloudJson(second.state()).contains("secret"));
     AppleSession again(&apple, second.state()); // the phone is trusted now
     CHECK(again.signIn("me@example.com", "secret") == AppleSession::Ok);
+
+    {   // Refused at first in several places, still one sign-in for the user.
+        FakeApple moody;
+        moody.refuseInit = 2;
+        moody.refuseLogin = 1;
+        AppleSession s(&moody, QVariantMap());
+        CHECK(s.signIn("me@example.com", "secret") == AppleSession::NeedCode);
+        CHECK(moody.calls.filter("/authorize/signin").size() == 1);
+        CHECK(s.newCode() == AppleSession::NeedCode && s.error().isEmpty());
+        CHECK(s.submitCode("123456", "secret") == AppleSession::Ok);
+        CHECK(moody.calls.filter("/trusteddevice/securitycode").size() == 3); // asked twice, sent once
+        CHECK(!s.trace().join(",").contains("example.com") && s.trace().contains("/signin/init 400 (-900007)"));
+        moody.refuseLogin = 100; // the code is not checked a second time
+        AppleSession t(&moody, QVariantMap());
+        CHECK(t.signIn("me@example.com", "secret") == AppleSession::NeedCode);
+        CHECK(t.submitCode("123456", "secret") != AppleSession::Ok);
+    }
 
     bb::data::JsonDataAccess json;
     const QVariantMap state = json.loadFromBuffer(cloudJson(second.state())).toMap();

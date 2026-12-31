@@ -34,6 +34,8 @@ public:
 
     // The password goes no further than this object: Apple gets a proof of it.
     Outcome signIn(const QString &appleId, const QString &password);
+    // Shows a new code on the user's Apple devices; older ones end.
+    Outcome newCode();
     // Asks for a text message instead of the code on the user's Apple devices.
     Outcome sendSms();
     // The password is needed again for some accounts, nothing is sent of it.
@@ -52,6 +54,8 @@ public:
     // it opens the account's iCloud data until the session ends.
     QVariantMap state() const { return m_state; }
     QString error() const { return m_error; }
+    // The steps taken with Apple's answers ("signin/init 200"), for the log. Nothing private.
+    QStringList trace() const { return m_trace; }
 
 private:
     Reply send(const char *method, const QString &host, const QString &path, const QStringList &headers,
@@ -61,6 +65,9 @@ private:
     Outcome fail(const QString &what, const Reply &r);
     Outcome accountLogin();
     Outcome trust();
+    Outcome finish(const QString &password);
+    Reply startSignIn(const QString &appleId, std::string *a);
+    void note(const QString &path, const Reply &r);
     Outcome escrow(const QString &password);
     bool challenge(const Reply &r, const QString &user, const QString &password, const std::string &a, QVariantMap *proof);
     void keepCookies(const QString &host, const QString &line);
@@ -70,6 +77,7 @@ private:
     CloudHttp *m_http;
     QVariantMap m_state;
     QString m_error;
+    QStringList m_trace;
 };
 
 #endif

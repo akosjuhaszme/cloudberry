@@ -25,14 +25,14 @@ Page {
             topPadding: ui.du(2)
             bottomPadding: ui.du(2)
             Header {
-                title: "MEGA"
+                title: qsTr("File Manager and camera")
             }
             Label {
-                text: qsTr("Files that are always available, the MEGA entry in the File Manager, camera upload and background sync.")
+                text: qsTr("MEGA, Dropbox and iCloud Drive in the File Manager, files that are always available, camera upload and background sync.")
                 multiline: true
             }
             Button {
-                text: qsTr("MEGA drive and camera upload")
+                text: qsTr("File Manager and camera upload")
                 horizontalAlignment: HorizontalAlignment.Fill
                 onClicked: settingsPage.navPane.push(drivePageDefinition.createObject())
             }
