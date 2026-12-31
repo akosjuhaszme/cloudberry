@@ -4,8 +4,11 @@
 #include "CloudJson.h"
 
 #include <QRegExp>
+#include <QUrl>
 #include <QVariantList>
 #include <bb/data/JsonDataAccess>
+
+#include <unistd.h>
 
 static const char *kAuthHost = "idmsa.apple.com";
 static const char *kSetupHost = "setup.icloud.com";
@@ -149,6 +152,27 @@ AppleSession::Reply AppleSession::send(const char *method, const QString &host, 
     return reply;
 }
 
+static QString appleCodeOf(const AppleSession::Reply &r)
+{
+    QVariantList errors = r.json.value("serviceErrors").toList();
+    if (errors.isEmpty())
+        errors = r.json.value("service_errors").toList();
+    return errors.isEmpty() ? QString() : errors.first().toMap().value("code").toString();
+}
+
+// No connection, or a fault on Apple's side: asking once more can help.
+static bool passing(const AppleSession::Reply &r)
+{
+    return r.status == 0 || r.status >= 500;
+}
+
+void AppleSession::note(const QString &path, const Reply &r)
+{
+    const QString code = appleCodeOf(r);
+    m_trace << (path.isEmpty() ? QString("/") : path.section('?', 0, 0)) + " " + QString::number(r.status)
+        + (code.isEmpty() ? QString() : " (" + code + ")") + (r.error.isEmpty() ? QString() : " " + r.error);
+}
+
 AppleSession::Reply AppleSession::auth(const char *method, const QString &path, const QVariant &json, bool srp)
 {
     const QString client = "auth-" + m_state.value("client").toString();
@@ -169,29 +193,30 @@ AppleSession::Reply AppleSession::auth(const char *method, const QString &path, 
     for (size_t i = 0; i < sizeof sent / sizeof sent[0]; ++i)
         if (!m_state.value(sent[i][0]).toString().isEmpty())
             h << QString(sent[i][1]) + ": " + m_state.value(sent[i][0]).toString();
-    return send(method, kAuthHost, "/appleauth/auth" + path, h, json.isValid() ? cloudJson(json) : QByteArray());
+    const Reply r = send(method, kAuthHost, "/appleauth/auth" + path, h, json.isValid() ? cloudJson(json) : QByteArray());
+    note(path, r);
+    return r;
 }
 
 AppleSession::Reply AppleSession::setup(const QString &path, const QVariant &json)
 {
     QStringList h;
     h << "Accept: application/json" << QString("Origin: ") + kHome << QString("Referer: ") + kHome + "/";
-    return send("POST", kSetupHost, "/setup/ws/1" + path, h, cloudJson(json));
+    const Reply r = send("POST", kSetupHost, "/setup/ws/1" + path, h, cloudJson(json));
+    note(path, r);
+    return r;
 }
 
 // Apple's own words may name the account, so only its error code is shown.
 AppleSession::Outcome AppleSession::fail(const QString &what, const Reply &r)
 {
-    QVariantList errors = r.json.value("serviceErrors").toList();
-    if (errors.isEmpty())
-        errors = r.json.value("service_errors").toList();
-    const QString code = errors.isEmpty() ? QString() : errors.first().toMap().value("code").toString();
+    const QString code = appleCodeOf(r);
     if (!r.error.isEmpty())
         m_error = what + ": " + r.error;
     else if (code == "-20209")
         m_error = "Apple has locked this account for security reasons. Unlock it at iforgot.apple.com.";
     else if (code == "-21669")
-        m_error = "Wrong code.";
+        m_error = "Wrong code. Only the newest code works; if in doubt, ask for a new one below.";
     else if (r.status == 429)
         m_error = "Apple asks to wait before trying again. Leave it for an hour.";
     else
@@ -219,9 +244,42 @@ static bool wantsEscrow(const QMap<QString, QString> &headers)
     return headers.contains("x-apple-edp") || headers.contains("x-apple-pdp");
 }
 
+// The first question, before the password matters, so it can be asked again safely.
+AppleSession::Reply AppleSession::startSignIn(const QString &appleId, std::string *a)
+{
+    QVariantList protocols;
+    protocols << "s2k" << "s2k_fo";
+    Reply r;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        *a = randomBytes(32);
+        const std::string publicA = srpPublic(*a);
+        if (publicA.empty()) {
+            r = Reply();
+            r.error = "the phone could not create a random number";
+            return r;
+        }
+        QVariantMap init = pair("accountName", appleId, "protocols", protocols);
+        init.insert("a", QString::fromLatin1(base64(publicA)));
+        r = auth("POST", "/signin/init", init, true);
+        if (r.ok() || r.status == 429 || r.headers.contains("retry-after") || appleCodeOf(r) == "-20209")
+            break;
+        // Apple refuses the first request of some accounts and takes the second. After that,
+        // open the sign-in page first, as a browser does.
+        if (attempt == 1) {
+            const QString client = "auth-" + m_state.value("client").toString();
+            auth("GET", "/authorize/signin?frame_id=" + client + "&iframeid=" + client + "&state=" + client
+                 + "&skVersion=7&client_id=" + kWidget + "&redirect_uri=" + QString::fromLatin1(QUrl::toPercentEncoding(kHome))
+                 + "&response_type=code&response_mode=web_message&authVersion=latest", QVariant());
+        } else if (attempt == 0 && passing(r)) {
+            sleep(1);
+        }
+    }
+    return r;
+}
+
 AppleSession::Outcome AppleSession::signIn(const QString &appleId, const QString &password)
 {
-    static const char *const old[] = { "scnt", "session", "token", "attributes", "phone" };
+    static const char *const old[] = { "scnt", "session", "token", "attributes", "phone", "accepted" };
     for (size_t i = 0; i < sizeof old / sizeof old[0]; ++i)
         m_state.remove(old[i]);
     if (m_state.value("account").toString() != appleId) { // nothing of another account
@@ -231,24 +289,8 @@ AppleSession::Outcome AppleSession::signIn(const QString &appleId, const QString
         m_state.insert("account", appleId);
     }
 
-    QVariantList protocols;
-    protocols << "s2k" << "s2k_fo";
-    Reply r;
     std::string a;
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        a = randomBytes(32);
-        const std::string publicA = srpPublic(a);
-        if (publicA.empty()) {
-            m_error = "The phone could not create a random number.";
-            return Failed;
-        }
-        QVariantMap init = pair("accountName", appleId, "protocols", protocols);
-        init.insert("a", QString::fromLatin1(base64(publicA)));
-        r = auth("POST", "/signin/init", init, true);
-        // Apple refuses the first request of some accounts and takes the second.
-        if (r.status != 400 || !r.body.contains("-900007"))
-            break;
-    }
+    Reply r = startSignIn(appleId, &a);
     if (!r.ok())
         return fail("Starting the sign-in", r);
 
@@ -268,15 +310,8 @@ AppleSession::Outcome AppleSession::signIn(const QString &appleId, const QString
         const Outcome o = escrow(password);
         return o == Ok ? accountLogin() : o;
     }
-    if (r.status == 409) {
-        // Shows the code on the user's Apple devices. If it fails, a text message still works.
-        const Reply pushed = auth("PUT", "/verify/trusteddevice/securitycode", QVariant());
-        if (!pushed.ok())
-            fail("Asking for the code", pushed);
-        else
-            m_error.clear();
-        return NeedCode;
-    }
+    if (r.status == 409)
+        return newCode();
     if (r.status == 412) { // an unfinished step in the account, for example new terms
         const Reply repaired = auth("POST", "/repair/complete", QVariantMap());
         if (!repaired.ok()) {
@@ -292,6 +327,19 @@ AppleSession::Outcome AppleSession::signIn(const QString &appleId, const QString
         return Failed;
     }
     return r.ok() ? accountLogin() : fail("Finishing the sign-in", r);
+}
+
+AppleSession::Outcome AppleSession::newCode()
+{
+    m_state.remove("phone"); // the code of a text message no longer counts
+    m_state.remove("accepted");
+    // If it fails, a text message still works.
+    const Reply pushed = auth("PUT", "/verify/trusteddevice/securitycode", QVariant());
+    if (!pushed.ok())
+        fail("Asking for the code", pushed);
+    else
+        m_error.clear();
+    return NeedCode;
 }
 
 // Some accounts have to prove the password once more, for their end-to-end encrypted data.
@@ -361,6 +409,8 @@ AppleSession::Outcome AppleSession::sendSms()
 
 AppleSession::Outcome AppleSession::submitCode(const QString &code, const QString &password)
 {
+    if (m_state.value("accepted").toBool()) // only the steps after the code failed
+        return finish(password);
     const QVariantMap phone = m_state.value("phone").toMap();
     QVariantMap body = pair("securityCode", pair("code", code));
     if (!phone.isEmpty()) {
@@ -380,13 +430,28 @@ AppleSession::Outcome AppleSession::submitCode(const QString &code, const QStrin
             return o;
     }
     m_state.remove("phone");
-    return trust();
+    m_state.insert("accepted", true); // it works only once
+    return finish(password);
+}
+
+// After the right code. If Apple does not open iCloud at once, a new sign-in does it: this
+// phone is trusted by then, so it needs no other code.
+AppleSession::Outcome AppleSession::finish(const QString &password)
+{
+    const Outcome o = trust();
+    if (o != SignInAgain || m_state.value("trust").toString().isEmpty())
+        return o;
+    return signIn(m_state.value("account").toString(), password);
 }
 
 // Lets the next sign-ins go without a code.
 AppleSession::Outcome AppleSession::trust()
 {
-    const Reply r = auth("GET", "/2sv/trust", QVariant());
+    Reply r = auth("GET", "/2sv/trust", QVariant());
+    if (passing(r)) {
+        sleep(1);
+        r = auth("GET", "/2sv/trust", QVariant());
+    }
     if (!r.ok())
         return fail("Registering this phone", r);
     return accountLogin();
@@ -415,7 +480,11 @@ AppleSession::Outcome AppleSession::accountLogin()
                             "dsWebAuthToken", m_state.value("token").toString());
     body.insert("extended_login", true);
     body.insert("trustToken", m_state.value("trust").toString());
-    const Reply r = setup("/accountLogin", body);
+    Reply r = setup("/accountLogin", body);
+    if (passing(r)) {
+        sleep(1);
+        r = setup("/accountLogin", body);
+    }
     if (!r.ok()) {
         if (r.json.contains("domainToUse")) {
             m_error = "Apple keeps this account on its servers for mainland China, which CloudBerry does not support.";
@@ -433,7 +502,7 @@ AppleSession::Outcome AppleSession::accountLogin()
         return Failed;
     }
     // The sign-in itself is over; what remains renews the session.
-    static const char *const old[] = { "scnt", "session", "attributes" };
+    static const char *const old[] = { "scnt", "session", "attributes", "accepted" };
     for (size_t i = 0; i < sizeof old / sizeof old[0]; ++i)
         m_state.remove(old[i]);
     return Ok;

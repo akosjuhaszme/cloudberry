@@ -4,7 +4,7 @@ import bb.cascades 1.4
 Page {
     id: drivePage
     titleBar: TitleBar {
-        title: qsTr("MEGA drive")
+        title: qsTr("File Manager and camera")
     }
     actions: [
         ActionItem {

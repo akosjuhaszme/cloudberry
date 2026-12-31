@@ -32,3 +32,12 @@ HOME="$out" "$out/files"
 g++ -std=c++11 -Wall -Wextra -Werror -fPIC -g -fsanitize=address,undefined -I$src -Itests \
     tests/test_backup.cpp $src/BackupFormat.cpp $(pkg-config --cflags --libs Qt5Core) -o "$out/backup"
 "$out/backup"
+# shellcheck disable=SC2046
+moc=$(pkg-config --variable=host_bins Qt5Core)/moc
+"$moc" $src/CodePage.h -o "$out/moc_CodePage.cpp"
+"$moc" tests/test_codepage.cpp -o "$out/test_codepage.moc"
+# shellcheck disable=SC2046
+g++ -std=c++11 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIC -g -fsanitize=address,undefined \
+    -I$src -Itests -I"$out" -I"$tls/include" tests/test_codepage.cpp $src/CodePage.cpp $src/AppleCrypto.cpp "$out/moc_CodePage.cpp" \
+    $(pkg-config --cflags --libs Qt5Core Qt5Network) "$tls/library/libmbedcrypto.a" -o "$out/codepage"
+"$out/codepage"

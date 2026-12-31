@@ -152,7 +152,7 @@ Page {
     shortcuts: [
         Shortcut { key: "t"; onTriggered: fileList.scrollToPosition(ScrollPosition.Beginning, ScrollAnimation.Smooth) },
         Shortcut { key: "b"; onTriggered: fileList.scrollToPosition(ScrollPosition.End, ScrollAnimation.Smooth) },
-        // C: add files, U: up one folder, R: refresh, M: the MEGA drive page.
+        // C: add files, U: up one folder, R: refresh, M: the File Manager page.
         Shortcut { key: "c"; onTriggered: if (_mega.loggedIn && !_mega.downloading) page.pickUpload() },
         Shortcut { key: "u"; onTriggered: if (_mega.loggedIn && _mega.canGoUp) _mega.goUp() },
         Shortcut { key: "r"; onTriggered: if (_mega.loggedIn && !_mega.busy) _mega.refresh() },
