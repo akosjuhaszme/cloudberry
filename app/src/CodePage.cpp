@@ -2,9 +2,9 @@
 #include "CodePage.h"
 #include "AppleCrypto.h"
 
-#include <QHostAddress>
+#include <QtNetwork/QHostAddress>
 #include <QRegExp>
-#include <QTcpSocket>
+#include <QtNetwork/QTcpSocket>
 #include <QTimer>
 #include <QUrl>
 #ifdef __QNX__

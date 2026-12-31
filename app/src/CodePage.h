@@ -2,7 +2,7 @@
 #ifndef CODEPAGE_H
 #define CODEPAGE_H
 
-#include <QTcpServer>
+#include <QtNetwork/QTcpServer>
 
 // While a Dropbox sign-in waits for its code, the phone serves one small web page to the
 // same Wi-Fi: it leads to Dropbox, and the long code can be pasted into it instead of
