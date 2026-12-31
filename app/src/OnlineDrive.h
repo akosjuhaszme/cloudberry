@@ -47,7 +47,7 @@ private:
     BackgroundTimer *m_timer;
     QFutureWatcher<QString> m_watcher;
     Task m_task;
-    bool m_on, m_busy;
+    bool m_on, m_busy, m_replaced;
     QStringList m_accounts; // that the entries were made for
     QString m_status;
 };

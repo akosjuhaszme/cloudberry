@@ -231,6 +231,7 @@ static void testServer()
     CHECK(ask("GET", "/MEGA/x_y.txt").status == 404);
 
     CHECK(!DavServer::ask(port, "wrong", "QUIT") && DavServer::ask(port, "secret", "OPTIONS"));
+    CHECK(!DavServer::endOld(port, "secret") && !DavServer::ask(port, "secret", "SAME-other"));
     CHECK(DavServer::ask(port, "secret", "QUIT"));
     pthread_join(thread, 0);
 }

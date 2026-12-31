@@ -11,6 +11,7 @@
 // phone's own WebDAV client (sys.cfs.webdav.todtm). Needs root. The system forgets it when
 // the phone restarts. The method is Tendrive's (MIT), see third_party/tendrive.
 static const int kFilesPort = 47821;
+static const char *const kFilesTarget = "com.github.akosjuhaszme.cloudberry.files"; // see bar-descriptor.xml
 
 // The signed-in clouds by the names of their entries, which are also the top folders of
 // DavServer's tree. Without spaces: they are part of an address.

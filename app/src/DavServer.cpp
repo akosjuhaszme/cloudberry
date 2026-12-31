@@ -164,6 +164,12 @@ static QByteArray xmlText(const QString &s)
     return out.toUtf8();
 }
 
+// All programs of the app link this one object file, so they agree on it within a build.
+static QByteArray sameBuild()
+{
+    return "SAME-" + QByteArray(__DATE__ "-" __TIME__).replace(' ', '-').replace(':', '-');
+}
+
 static QByteArray href(const QStringList &path, bool folder)
 {
     QByteArray out;
@@ -354,6 +360,8 @@ void DavServer::handle(int fd)
         propfind(fd, path, headerValue(lines, "Depth") != "0");
     else if (method == "GET" || method == "HEAD")
         get(fd, path, method == "HEAD");
+    else if (method.startsWith("SAME-"))
+        sendAnswer(fd, method == sameBuild() ? 200 : 403);
     else if (method == "QUIT") {
         sendAnswer(fd, 200);
         quit();
@@ -474,4 +482,19 @@ bool DavServer::ask(int port, const QByteArray &secret, const char *method)
     }
     ::close(fd);
     return ok && memcmp(buf, "HTTP/1.1 200", 12) == 0;
+}
+
+bool DavServer::endOld(int port, const QByteArray &secret)
+{
+    // Asked twice: a busy service may answer late, and it must not be ended for that.
+    for (int i = 0; i < 2; ++i)
+        if (!ask(port, secret, "OPTIONS") || ask(port, secret, sameBuild().constData()))
+            return false;
+    if (!ask(port, secret, "QUIT"))
+        return false;
+    for (int i = 0; i < 20 && ask(port, secret, "OPTIONS"); ++i)
+        usleep(250 * 1000);
+    sleep(2); // the system must notice the end, or it hands the next start to the old process
+    davLog("service of an older version ended");
+    return true;
 }
