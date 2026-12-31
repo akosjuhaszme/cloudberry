@@ -4,6 +4,7 @@
 // the app and by a timer (after a restart of the phone); a second start changes nothing.
 #include "CloudStore.h"
 #include "CloudTree.h"
+#include "DriveSync.h"
 #include "DropboxApi.h"
 #include "FileSource.h"
 #include "IcloudDrive.h"
@@ -26,7 +27,7 @@ class StoredAccounts : public CloudAccounts
 public:
     virtual QString name(int account) const
     {
-        static const char *const names[Count] = { "MEGA", "Dropbox", "iCloud Drive" };
+        static const char *const names[Count] = { "MEGA", "Dropbox", "iCloud" }; // the entries, see filesAccounts()
         return QString::fromLatin1(names[account]);
     }
     virtual QString stamp(int account)
@@ -63,6 +64,12 @@ private:
     RealHttp m_http;
 };
 
+static void *watchIcon(void *name)
+{
+    filesWatchIcon(QString::fromLatin1(static_cast<const char *>(name)));
+    return 0;
+}
+
 static void *serveForEver(void *arg)
 {
     static_cast<DavServer *>(arg)->run();
@@ -77,9 +84,10 @@ static void *registerAgain(void *)
     for (int attempt = 0; attempt < 3 && !filesRegistered(); ++attempt) {
         if (attempt)
             sleep(30);
+        driveRestore(); // before the entry "MEGA" takes the old place of the copies
         const QByteArray secret = QSettings().value("files/secret").toByteArray();
         const QString error = filesRegister(secret, false);
-        davLog(error.isEmpty() ? QString("drive registered again after a restart") : error);
+        davLog(error.isEmpty() ? QString("registered again") : error);
     }
     return 0;
 }
@@ -111,6 +119,10 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     pthread_detach(thread);
     if (!filesRegistered() && pthread_create(&thread, 0, &registerAgain, 0) == 0)
         pthread_detach(thread);
+    static const char *const entries[] = { "Dropbox", "iCloud", "MEGA" };
+    for (size_t i = 0; i < sizeof entries / sizeof entries[0]; ++i)
+        if (pthread_create(&thread, 0, &watchIcon, const_cast<char *>(entries[i])) == 0)
+            pthread_detach(thread);
     const int result = bb::Application::exec();
     _exit(result); // the other threads still use what main() would destroy
 }

@@ -1183,7 +1183,7 @@ void MegaClient::showDrive(bool on)
 {
     const QString err = on ? ::driveRegister() : ::driveUnregister();
     if (err.isEmpty())
-        m_driveStatus = on ? tr("The MEGA drive is in the File Manager.") : tr("The MEGA drive was removed from the File Manager (the copies stay on the phone).");
+        m_driveStatus = on ? tr("The copies are in the File Manager: MEGA offline.") : tr("MEGA offline was removed from the File Manager (the copies stay on the phone).");
     else
         m_driveStatus = err;
     emit driveChanged();

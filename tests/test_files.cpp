@@ -244,14 +244,18 @@ static void testServers()
     CHECK(!jsonArrayItems("[{]", &items) && !jsonArrayItems("{}", &items) && !jsonArrayItems("[\"a]", &items));
 
     const QByteArray secret(32, 'a');
-    const QString mine = "{\"server_name\":\"CloudBerry-Online\",\"server_addr\":\"http://127.0.0.1\",\"username\":\"u\",\"password\":\""
-        + QString(secret) + "\",\"port\":47821}";
+    const QString old = "{\"server_name\":\"CloudBerry-Online\",\"server_addr\":\"http://127.0.0.1\",\"username\":\"u\",\"password\":\"x\",\"port\":47821}";
+    QString both;
+    const QStringList names = QStringList() << "Dropbox" << "MEGA";
+    for (int i = 0; i < names.size(); ++i)
+        both += QString(i ? "," : "") + "{\"server_name\":\"" + names.at(i) + "\",\"server_addr\":\"http://127.0.0.1/" + names.at(i)
+            + "\",\"username\":\"u\",\"password\":\"" + QString(secret) + "\",\"port\":47821}";
     const QString link = "{\"server_name\":\"Link \\\\ PC\", \"port\":1}";
-    CHECK(filesServersLine("@status\n", secret) == "servers:json:[" + mine + "]");
-    CHECK(filesServersLine("@status\nservers:json:[" + link + "]\nx::y\n", secret) == "servers:json:[" + link + "," + mine + "]");
-    CHECK(filesServersLine("servers:json:[" + mine + "," + link + "]", secret) == "servers:json:[" + link + "," + mine + "]");
-    CHECK(filesServersLine("servers:json:[" + link + "," + mine + "]", QByteArray()) == "servers:json:[" + link + "]");
-    CHECK(filesServersLine("servers:json:[nonsense]", secret).isEmpty() && filesServersLine("servers:json:{}", secret).isEmpty());
+    CHECK(filesServersLine("@status\n", secret, names) == "servers:json:[" + both + "]");
+    CHECK(filesServersLine("@status\nservers:json:[" + link + "]\nx::y\n", secret, names) == "servers:json:[" + link + "," + both + "]");
+    CHECK(filesServersLine("servers:json:[" + old + "," + link + "]", secret, names) == "servers:json:[" + link + "," + both + "]");
+    CHECK(filesServersLine("servers:json:[" + link + "," + both + "]", secret, QStringList()) == "servers:json:[" + link + "]");
+    CHECK(filesServersLine("servers:json:[nonsense]", secret, names).isEmpty() && filesServersLine("servers:json:{}", secret, names).isEmpty());
 }
 
 int main(int argc, char **argv)

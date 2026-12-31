@@ -27,6 +27,8 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     MegaClient mega;
     CloudClient cloud; // Dropbox and iCloud Drive
     OnlineDrive files; // everything in the File Manager
+    QObject::connect(&cloud, SIGNAL(changed()), &files, SLOT(refresh()));
+    QObject::connect(&mega, SIGNAL(sessionChanged()), &files, SLOT(refresh()));
     PhoneBackup backup;
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("_mega", &mega);
