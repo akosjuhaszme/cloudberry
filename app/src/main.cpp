@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CloudClient.h"
+#include "Feedback.h"
 #include "MegaApi.h"
 #include "MegaClient.h"
 #include "OnlineDrive.h"
@@ -30,8 +31,10 @@ Q_DECL_EXPORT int main(int argc, char **argv)
     QObject::connect(&cloud, SIGNAL(changed()), &files, SLOT(refresh()));
     QObject::connect(&mega, SIGNAL(sessionChanged()), &files, SLOT(refresh()));
     PhoneBackup backup;
+    Feedback feedback("akosjuhaszme+bb@gmail.com", "https://github.com/akosjuhaszme/cloudberry/issues/new/choose");
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(&app);
     qml->setContextProperty("_mega", &mega);
+    qml->setContextProperty("_feedback", &feedback);
     qml->setContextProperty("_cloud", &cloud);
     qml->setContextProperty("_files", &files);
     qml->setContextProperty("_backup", &backup);

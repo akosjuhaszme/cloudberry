@@ -41,3 +41,7 @@ g++ -std=c++11 -Wall -Wextra -Werror -Wno-deprecated-declarations -fPIC -g -fsan
     -I$src -Itests -I"$out" -I"$tls/include" tests/test_codepage.cpp $src/CodePage.cpp $src/AppleCrypto.cpp "$out/moc_CodePage.cpp" \
     $(pkg-config --cflags --libs Qt5Core Qt5Network) "$tls/library/libmbedcrypto.a" -o "$out/codepage"
 "$out/codepage"
+
+# What a feedback e-mail hides from the log
+g++ -std=c++11 -Wall -Wextra -Werror -Wno-format-extra-args tests/test_logscrub.cpp app/src/LogScrub.cpp -o "$out/logscrub"
+"$out/logscrub"

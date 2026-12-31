@@ -1,0 +1,28 @@
+name: Fault or idea / Hiba vagy ötlet
+description: Something does not work, or you would like something. / Valami nem működik, vagy szeretnél valamit.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Hungarian is fine. / Írhatsz magyarul is.
+        **This page is public.** Do not post passwords, links to files, or file names. / **Ez az oldal nyilvános.** Ne írj ide jelszót, fájlokra mutató linket vagy fájlnevet.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what would you like? / Mi történt, vagy mit szeretnél?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do just before, and what did you expect? / Mit csináltál előtte, és mit vártál?
+  - type: input
+    id: version
+    attributes:
+      label: App version, phone, OS version / App verziója, telefon, OS verziója
+      description: The app shows it under About > Send feedback. / Az appban az About > Send feedback oldalon látod.
+      placeholder: CloudBerry 0.13.0, Passport (SQW100-4), OS 10.3.3.3216
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, log / Képernyőkép, napló
