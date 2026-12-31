@@ -58,6 +58,7 @@ MegaClient::MegaClient(QObject *parent)
             this, SLOT(onInvoked(const bb::system::InvokeRequest &)));
     // The system only takes timer requests from the app in the foreground.
     QTimer::singleShot(3000, this, SLOT(updateBackground()));
+    QTimer::singleShot(4000, this, SLOT(restoreDrive()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -1169,6 +1170,12 @@ QVariantList MegaClient::offlineItems() const
         out << item;
     }
     return out;
+}
+
+void MegaClient::restoreDrive()
+{
+    if (driveRestore())
+        emit driveChanged();
 }
 
 void MegaClient::showDrive(bool on)

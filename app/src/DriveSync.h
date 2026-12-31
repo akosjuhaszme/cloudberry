@@ -75,5 +75,8 @@ bool driveForget(const QString &rel);
 QString driveRegister();
 QString driveUnregister();
 bool driveRegistered();
+// The File Manager forgets the drive when the phone restarts. If the user had switched it
+// on, this shows it again; otherwise it does nothing. True if it was missing and is back.
+bool driveRestore();
 
 #endif

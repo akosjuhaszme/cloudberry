@@ -154,6 +154,7 @@ private Q_SLOTS:
     void onOpDone();
     void onDriveDone();
     void onDriveTick();
+    void restoreDrive();
     void onBackgroundMessage(const QString &line);
     void updateBackground();
     void onInvoked(const bb::system::InvokeRequest &request);
