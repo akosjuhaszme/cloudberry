@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "MegaClient.h"
+#include "DavServer.h"
 #include "LocalFiles.h"
 #include <bb/cascades/Application>
 #include <bb/cascades/Invocation>
@@ -57,6 +58,7 @@ MegaClient::MegaClient(QObject *parent)
             this, SLOT(onInvoked(const bb::system::InvokeRequest &)));
     // The system only takes timer requests from the app in the foreground.
     QTimer::singleShot(3000, this, SLOT(updateBackground()));
+    QTimer::singleShot(4000, this, SLOT(restoreDrive()));
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     connect(&m_loginTimer, SIGNAL(timeout()), this, SLOT(onLoginTick()));
@@ -123,7 +125,8 @@ bool MegaClient::copyLog()
 {
     bb::system::Clipboard clipboard;
     clipboard.clear();
-    return clipboard.insert("text/plain", megaLogText().toUtf8());
+    const QString service = davLogText();
+    return clipboard.insert("text/plain", (megaLogText() + (service.isEmpty() ? QString() : "\n\nFile Manager service:\n" + service)).toUtf8());
 }
 
 void MegaClient::setStatus(const QString &s)
@@ -1167,6 +1170,12 @@ QVariantList MegaClient::offlineItems() const
         out << item;
     }
     return out;
+}
+
+void MegaClient::restoreDrive()
+{
+    if (driveRestore())
+        emit driveChanged();
 }
 
 void MegaClient::showDrive(bool on)

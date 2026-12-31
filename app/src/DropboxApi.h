@@ -18,6 +18,7 @@ public:
     QString signOut(); // ends the access on Dropbox's side too
 
     virtual QString list(const CloudEntry &folder, QList<CloudEntry> *entries);
+    virtual QString stream(const CloudEntry &file, TlsSink sink, void *sinkCtx, StreamInfo *info);
     virtual QString download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel);
     virtual QVariantMap state() const { return m_state; }
 

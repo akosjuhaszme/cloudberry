@@ -197,21 +197,26 @@ QString DropboxApi::list(const CloudEntry &folder, QList<CloudEntry> *entries)
     return QString(); // more files than the phone can show anyway
 }
 
-QString DropboxApi::download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel)
+QString DropboxApi::stream(const CloudEntry &file, TlsSink sink, void *sinkCtx, StreamInfo *info)
 {
     m_signInAgain = false;
+    QVariantMap arg;
+    arg.insert("path", file.id);
+    const TlsHttpResult r = call(kContent, "/2/files/download", arg, sink, sinkCtx);
+    info->sized = r.sized;
+    if (!r.error.empty() || r.status != 200)
+        return errorText(r);
+    return r.truncated ? QObject::tr("The connection broke off. Try again.") : QString();
+}
+
+QString DropboxApi::download(const CloudEntry &file, QString *path, QAtomicInt *progress, QAtomicInt *cancel)
+{
     QFile out(*path + ".part");
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return QObject::tr("Cannot write %1: %2").arg(out.fileName(), out.errorString());
     FileSink sink = { &out, progress, cancel, 0, false };
-    QVariantMap arg;
-    arg.insert("path", file.id);
-    const TlsHttpResult r = call(kContent, "/2/files/download", arg, fileSink, &sink);
-    QString error;
-    if (!r.error.empty() || r.status != 200)
-        error = errorText(r);
-    else if (r.truncated)
-        error = QObject::tr("The connection broke off. Try again.");
+    StreamInfo info;
+    const QString error = stream(file, fileSink, &sink, &info);
     // The file may have changed since the list was loaded, so the size counts only if the answer named none.
-    return finishDownload(sink, error, r.sized ? -1 : file.size, *path);
+    return finishDownload(sink, error, info.sized ? -1 : file.size, *path);
 }

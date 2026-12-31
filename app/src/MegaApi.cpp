@@ -378,8 +378,9 @@ static bool downloadSink(const char *data, size_t len, void *ctx)
     return true;
 }
 
-QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
-                     QAtomicInt *progress, QAtomicInt *cancel)
+// Asks MEGA where the encrypted content of a file is.
+static QString downloadAddress(const MegaSession &session, const MegaNode &node,
+                               std::string *host, std::string *reqPath, qint64 *size)
 {
     if (node.aesKey.size() != 16 || node.iv.size() != 8)
         return QObject::tr("This file's key is not available.");
@@ -396,17 +397,73 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
     if (err)
         return megaErrorText(err);
     const QUrl url(res.value("g").toString());
-    const qint64 size = res.value("s").toLongLong();
+    *size = res.value("s").toLongLong();
     if (url.scheme() != "https" || url.host().isEmpty())
         return QObject::tr("MEGA sent no download address.");
-    QByteArray host = url.host().toUtf8();
+    QByteArray h = url.host().toUtf8();
     if (url.port() > 0)
-        host += ':' + QByteArray::number(url.port());
-    QByteArray reqPath = url.encodedPath();
-    if (reqPath.isEmpty())
-        reqPath = "/";
+        h += ':' + QByteArray::number(url.port());
+    QByteArray p = url.encodedPath();
+    if (p.isEmpty())
+        p = "/";
     if (url.hasQuery())
-        reqPath += '?' + url.encodedQuery();
+        p += '?' + url.encodedQuery();
+    *host = toStd(h);
+    *reqPath = toStd(p);
+    return QString();
+}
+
+struct DecryptSink {
+    MegaCtr *ctr;
+    TlsSink next;
+    void *nextCtx;
+    qint64 done;
+    QByteArray out;
+};
+
+static bool decryptSink(const char *data, size_t len, void *ctx)
+{
+    DecryptSink *s = static_cast<DecryptSink *>(ctx);
+    s->out.resize(int(len));
+    s->ctr->process(data, len, s->out.data());
+    s->done += qint64(len);
+    return s->next(s->out.constData(), len, s->nextCtx);
+}
+
+QString megaStream(const MegaSession &session, const MegaNode &node, TlsSink sink, void *sinkCtx)
+{
+    std::string host, reqPath;
+    qint64 size = 0;
+    const QString error = downloadAddress(session, node, &host, &reqPath, &size);
+    if (!error.isEmpty() || size == 0)
+        return error;
+    MegaCtr ctr(toStd(node.aesKey), toStd(node.iv));
+    DecryptSink s;
+    s.ctr = &ctr;
+    s.next = sink;
+    s.nextCtx = sinkCtx;
+    s.done = 0;
+    std::vector<std::string> headers;
+    headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
+    const TlsHttpResult r = tlsHttpRequest("GET", host, std::string(), reqPath, headers, std::string(), kCaFile,
+                                           std::string(), std::string(), std::string(), 60000, decryptSink, &s);
+    if (!r.error.empty())
+        return QString::fromUtf8(r.error.c_str());
+    if (r.status != 200)
+        return QObject::tr("Download failed (HTTP %1).").arg(r.status);
+    if (s.done != size)
+        return QObject::tr("Download incomplete (%1 of %2 bytes).").arg(s.done).arg(size);
+    return QString();
+}
+
+QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
+                     QAtomicInt *progress, QAtomicInt *cancel)
+{
+    std::string host, reqPath;
+    qint64 size = 0;
+    const QString addressError = downloadAddress(session, node, &host, &reqPath, &size);
+    if (!addressError.isEmpty())
+        return addressError;
 
     QFile file(path + ".part");
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
@@ -421,7 +478,7 @@ QString megaDownload(const MegaSession &session, const MegaNode &node, const QSt
     sink.writeError = false;
     std::vector<std::string> headers;
     headers.push_back("User-Agent: CloudBerry/0.1 (BlackBerry 10)");
-    const TlsHttpResult r = tlsHttpRequest("GET", toStd(host), std::string(), toStd(reqPath), headers,
+    const TlsHttpResult r = tlsHttpRequest("GET", host, std::string(), reqPath, headers,
                                            std::string(), kCaFile, std::string(), std::string(),
                                            std::string(), 60000, downloadSink, &sink);
     file.close();

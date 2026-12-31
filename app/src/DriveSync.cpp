@@ -472,7 +472,20 @@ QString driveUnregister()
 
 bool driveRegistered()
 {
-    return QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink();
+    // The link survives a restart of the phone, the File Manager's own entry (PPS) does not.
+    return QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink() && QFileInfo(QString::fromLatin1(kDrivePps)).exists();
+}
+
+bool driveRestore()
+{
+    // Switching the drive off removes the link, so the link says what the user wants.
+    if (!QFileInfo(QString::fromLatin1(kDrivePublic)).isSymLink() || driveRegistered())
+        return false;
+    const QString error = driveRegister();
+    const bool back = error.isEmpty() && driveRegistered();
+    megaLog(back ? QString("drive: shown in the File Manager again (the phone had forgotten it)")
+                 : "drive: could not be shown in the File Manager again: " + (error.isEmpty() ? QString("no entry") : error));
+    return back;
 }
 
 DriveJob *driveJobFromSettings(QSettings &settings)

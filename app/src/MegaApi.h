@@ -4,6 +4,8 @@
 #ifndef MEGAAPI_H
 #define MEGAAPI_H
 
+#include "TlsHttp.h"
+
 #include <QAtomicInt>
 #include <QByteArray>
 #include <QList>
@@ -44,6 +46,9 @@ QString megaFetchNodes(const MegaSession &session, QList<MegaNode> *nodes);
 // progress receives the bytes done; set cancel to non-zero to stop.
 QString megaDownload(const MegaSession &session, const MegaNode &node, const QString &path,
                      QAtomicInt *progress, QAtomicInt *cancel);
+
+// Decrypts one file and hands it to the sink as it arrives (no file on the phone).
+QString megaStream(const MegaSession &session, const MegaNode &node, TlsSink sink, void *sinkCtx);
 
 // Uploads a local file into the folder targetHandle as a new file (never
 // overwrites). progress receives KiB done; set cancel to non-zero to stop.

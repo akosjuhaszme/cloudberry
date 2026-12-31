@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "CloudClient.h"
-#include "CloudJson.h"
+#include "CloudStore.h"
 #include "DropboxApi.h"
 #include "IcloudDrive.h"
 #include "LocalFiles.h"
@@ -17,60 +17,17 @@
 #include <QtCore/QtConcurrentRun>
 #include <bb/cascades/Invocation>
 #include <bb/cascades/InvokeQuery>
-#include <bb/data/JsonDataAccess>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
 #include <bb/system/InvokeTargetReply>
 
-#include <stdio.h>
-#include <sys/stat.h>
 
 // Set by CI from a secret; without it the app asks for a key.
 #ifndef DROPBOX_APP_KEY
 #define DROPBOX_APP_KEY ""
 #endif
 
-// ---- Stored sessions: one file each that only the app's user can read ----
-
-static QString stateFile(const QString &service)
-{
-    return QDir::homePath() + "/cloud-" + service + ".json";
-}
-
-static QVariantMap loadState(const QString &service)
-{
-    QFile file(stateFile(service));
-    if (!file.open(QIODevice::ReadOnly))
-        return QVariantMap();
-    bb::data::JsonDataAccess json;
-    const QVariant v = json.loadFromBuffer(file.readAll());
-    return json.hasError() ? QVariantMap() : v.toMap();
-}
-
-static bool saveState(const QString &service, const QVariantMap &state)
-{
-    const QByteArray name = QFile::encodeName(stateFile(service)), part = name + ".new";
-    ::remove(part.constData());
-    const mode_t before = umask(077);
-    QFile file(QFile::decodeName(part));
-    const QByteArray json = cloudJson(state);
-    const bool ok = file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.flush();
-    file.close();
-    umask(before);
-    return ok && ::rename(part.constData(), name.constData()) == 0;
-}
-
 // ---- Worker threads ----
-
-struct RealHttp : public CloudHttp {
-    virtual TlsHttpResult request(const char *method, const std::string &host, const std::string &path,
-                                  const std::vector<std::string> &headers, const std::string &body,
-                                  TlsSink sink, void *sinkCtx)
-    {
-        return tlsHttpRequest(method, host, std::string(), path, headers, body, "app/native/assets/cacert.pem",
-                              std::string(), std::string(), std::string(), 60000, sink, sinkCtx);
-    }
-};
 
 CloudService *CloudClient::create(Service s, CloudHttp *http, const QVariantMap &state)
 {
@@ -127,7 +84,7 @@ CloudClient::CloudClient(QObject *parent)
     connect(&m_progressTimer, SIGNAL(timeout()), this, SLOT(onProgressTick()));
     m_progressTimer.setInterval(500);
     for (int i = 0; i < Services; ++i) {
-        m_sides[i].state = loadState(serviceId(Service(i)));
+        m_sides[i].state = cloudLoadState(serviceId(Service(i)));
         m_sides[i].signedIn = m_settings.value(serviceId(Service(i)) + "/on").toBool() && !m_sides[i].state.isEmpty();
         m_sides[i].path << Folder();
     }
@@ -259,7 +216,7 @@ void CloudClient::adopt(Service s, int session, const QVariantMap &before, const
     if (session != m_sides[s].session || state.isEmpty() || state == before)
         return;
     m_sides[s].state = state;
-    if (!saveState(serviceId(s), state))
+    if (!cloudSaveState(serviceId(s), state))
         megaLog(serviceId(s) + ": the session could not be saved");
 }
 
@@ -321,7 +278,7 @@ void CloudClient::onJobDone()
             endDropboxSignIn();
         else
             endAppleSignIn();
-        say(s, saveState(serviceId(s), on.state) ? QString() : tr("The session could not be saved on the phone, so it ends with the app."));
+        say(s, cloudSaveState(serviceId(s), on.state) ? QString() : tr("The session could not be saved on the phone, so it ends with the app."));
         megaLog(serviceId(s) + ": signed in");
     } else if (job->task == DropboxCode) {
         if (job->signInAgain)
@@ -362,7 +319,7 @@ void CloudClient::signOut()
         m_download->cancel = 1;
     Job *job = newJob(SignOut);
     // Apple's session file holds the trust for this phone; without it the next sign-in wants a code.
-    QFile::remove(stateFile(service()));
+    QFile::remove(cloudStateFile(service()));
     side().state.clear();
     endSession(m_current, QString());
     megaLog(service() + ": signed out");
