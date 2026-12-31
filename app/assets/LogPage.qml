@@ -12,6 +12,7 @@ Page {
     actions: [
         ActionItem {
             title: qsTr("Copy log")
+            imageSource: "asset:///images/ic_copy.png"
             ActionBar.placement: ActionBarPlacement.OnBar
             onTriggered: {
                 if (_mega.copyLog())
