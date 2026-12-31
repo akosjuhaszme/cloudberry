@@ -3,10 +3,15 @@ import bb.cascades 1.4
 
 Page {
     id: aboutPage
+    property variant navPane // set by main.qml
     titleBar: TitleBar {
         title: qsTr("About")
     }
     attachedObjects: [
+        ComponentDefinition {
+            id: feedbackPageDefinition
+            source: "asset:///FeedbackPage.qml"
+        },
         Invocation {
             id: kofiInvoke
             query: InvokeQuery {
@@ -17,7 +22,7 @@ Page {
         Invocation {
             id: repoInvoke
             query: InvokeQuery {
-                uri: "https://github.com/akosjuhaszme"
+                uri: "https://github.com/akosjuhaszme/cloudberry"
                 invokeTargetId: "sys.browser"
             }
         }
@@ -38,6 +43,11 @@ Page {
                 multiline: true
                 horizontalAlignment: HorizontalAlignment.Center
                 textStyle.textAlign: TextAlign.Center
+            }
+            Button {
+                text: qsTr("Send feedback")
+                horizontalAlignment: HorizontalAlignment.Center
+                onClicked: aboutPage.navPane.push(feedbackPageDefinition.createObject())
             }
             Button {
                 text: qsTr("Source code on GitHub")
