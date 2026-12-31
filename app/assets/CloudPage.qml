@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 import bb.cascades 1.4
+import bb.system 1.2
 
 // Dropbox or iCloud Drive, whichever _cloud.show() chose. Browse and download only.
 Page {
     id: cloudPage
-    property bool disposable: true // main.qml destroys it when it closes
     property variant shownItems: _cloud.items
     onShownItemsChanged: cloudPage.fillList()
 
     titleBar: TitleBar {
-        title: _cloud.folderTitle
+        title: _cloud.serviceName + (_cloud.signedIn && _cloud.folderTitle != _cloud.serviceName ? " · " + _cloud.folderTitle : "")
     }
     shortcuts: [
         Shortcut { key: "t"; onTriggered: cloudList.scrollToPosition(ScrollPosition.Beginning, ScrollAnimation.Smooth) },
@@ -36,16 +36,24 @@ Page {
             multiSelectHandler: cloudList.multiSelectHandler
         },
         ActionItem {
-            title: qsTr("Cancel download")
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: _cloud.downloading
-            onTriggered: _cloud.cancelDownload()
-        },
-        ActionItem {
             title: qsTr("Sign out")
+            imageSource: "asset:///images/ic_sign_out.png"
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _cloud.signedIn && !_cloud.busy
-            onTriggered: _cloud.signOut()
+            onTriggered: signOutDialog.show()
+        }
+    ]
+    attachedObjects: [
+        SystemDialog {
+            id: signOutDialog
+            title: qsTr("Sign out of %1?").arg(_cloud.serviceName)
+            body: qsTr("Files already downloaded stay on the phone.")
+            confirmButton.label: qsTr("Sign out")
+            cancelButton.label: qsTr("Cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection)
+                    _cloud.signOut();
+            }
         }
     ]
 
@@ -59,6 +67,11 @@ Page {
             visible: _cloud.downloadText != ""
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SubtitleText
+        }
+        Button {
+            text: qsTr("Cancel download")
+            visible: _cloud.downloading
+            onClicked: _cloud.cancelDownload()
         }
         Button {
             text: qsTr("Open the downloaded file")
@@ -246,6 +259,7 @@ Page {
                 actions: [
                     ActionItem {
                         title: qsTr("Download")
+                        imageSource: "asset:///images/ic_download.png"
                         onTriggered: _cloud.downloadMany(cloudPage.selectedIndexes())
                     }
                 ]

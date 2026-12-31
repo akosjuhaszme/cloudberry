@@ -3,18 +3,32 @@ import bb.cascades 1.4
 import bb.cascades.pickers 1.0
 import bb.system 1.2
 
-NavigationPane {
-    id: nav
+// Where things are (the same rule in all Berry apps):
+// - tabs: the clouds; - action bar and its menu: what can be done with the open folder;
+// - holding an item: what can be done with that item; - swipe down from the top: the whole app.
+// Nothing is in two of these places.
+TabbedPane {
+    id: app
+    showTabsOnActionBar: false
 
-    onPopTransitionEnded: {
+    function push(page) {
+        activeTab.content.push(page);
+    }
+    function closed(page) {
         if (page.disposable)
             page.destroy();
     }
-
-    // service: "dropbox" or "icloud"
-    function openCloud(service) {
-        _cloud.show(service);
-        nav.push(cloudPageDefinition.createObject());
+    onActiveTabChanged: {
+        if (activeTab == dropboxTab)
+            _cloud.show("dropbox");
+        else if (activeTab == icloudTab)
+            _cloud.show("icloud");
+    }
+    // Files from another app's Share menu are uploaded from the MEGA tab.
+    property string sharedText: _mega.sharedText
+    onSharedTextChanged: {
+        if (sharedText != "")
+            app.activeTab = megaTab;
     }
     attachedObjects: [
         ComponentDefinition {
@@ -26,16 +40,12 @@ NavigationPane {
             source: "asset:///DrivePage.qml"
         },
         ComponentDefinition {
-            id: cloudPageDefinition
-            source: "asset:///CloudPage.qml"
-        },
-        ComponentDefinition {
             id: backupPageDefinition
             source: "asset:///BackupPage.qml"
         },
         ComponentDefinition {
-            id: logPageDefinition
-            source: "asset:///LogPage.qml"
+            id: settingsPageDefinition
+            source: "asset:///SettingsPage.qml"
         },
         FilePicker {
             id: uploadPicker
@@ -81,6 +91,17 @@ NavigationPane {
             }
         },
         SystemDialog {
+            id: signOutDialog
+            title: qsTr("Sign out of MEGA?")
+            body: qsTr("Background sync stops. Your files stay on MEGA and on the phone.")
+            confirmButton.label: qsTr("Sign out")
+            cancelButton.label: qsTr("Cancel")
+            onFinished: {
+                if (value == SystemUiResult.ConfirmButtonSelection)
+                    _mega.logout();
+            }
+        },
+        SystemDialog {
             id: trashDialog
             property variant pending: []
             title: qsTr("Move to Rubbish bin")
@@ -97,36 +118,35 @@ NavigationPane {
     Menu.definition: MenuDefinition {
         helpAction: HelpActionItem {
             title: qsTr("About")
-            onTriggered: nav.push(aboutPageDefinition.createObject())
+            onTriggered: app.push(aboutPageDefinition.createObject())
+        }
+        settingsAction: SettingsActionItem {
+            title: qsTr("Settings")
+            onTriggered: {
+                var settings = settingsPageDefinition.createObject();
+                settings.navPane = app.activeTab.content;
+                app.push(settings);
+            }
         }
         actions: [
             ActionItem {
-                title: "Dropbox"
-                onTriggered: nav.openCloud("dropbox")
-            },
-            ActionItem {
-                title: "iCloud Drive"
-                onTriggered: nav.openCloud("icloud")
-            },
-            ActionItem {
-                title: qsTr("MEGA drive")
-                onTriggered: nav.push(drivePageDefinition.createObject())
-            },
-            ActionItem {
                 title: qsTr("Phone backup")
-                onTriggered: nav.push(backupPageDefinition.createObject())
-            },
-            ActionItem {
-                title: qsTr("Log")
-                onTriggered: nav.push(logPageDefinition.createObject())
+                imageSource: "asset:///images/ic_backup.png"
+                onTriggered: app.push(backupPageDefinition.createObject())
             }
         ]
     }
 
+    Tab {
+        id: megaTab
+        title: "MEGA"
+        imageSource: "asset:///images/ic_cloud.png"
+        NavigationPane {
+            onPopTransitionEnded: app.closed(page)
 Page {
     id: page
     titleBar: TitleBar {
-        title: _mega.loggedIn ? "CloudBerry · " + _mega.folderTitle : "CloudBerry"
+        title: _mega.loggedIn ? "MEGA · " + _mega.folderTitle : "MEGA"
     }
     // The letters of the phone's own apps. They do not fire while a text field has focus.
     shortcuts: [
@@ -136,24 +156,9 @@ Page {
         Shortcut { key: "c"; onTriggered: if (_mega.loggedIn && !_mega.downloading) page.pickUpload() },
         Shortcut { key: "u"; onTriggered: if (_mega.loggedIn && _mega.canGoUp) _mega.goUp() },
         Shortcut { key: "r"; onTriggered: if (_mega.loggedIn && !_mega.busy) _mega.refresh() },
-        Shortcut { key: "m"; onTriggered: nav.push(drivePageDefinition.createObject()) }
+        Shortcut { key: "m"; onTriggered: app.push(drivePageDefinition.createObject()) }
     ]
     actions: [
-        ActionItem {
-            title: qsTr("Move here (%1)").arg(_mega.moveCount)
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: _mega.canMoveHere
-            onTriggered: _mega.moveHere()
-        },
-        ActionItem {
-            title: qsTr("Cancel move")
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: _mega.moveCount > 0
-            onTriggered: _mega.cancelMove()
-        },
-        MultiSelectActionItem {
-            multiSelectHandler: fileList.multiSelectHandler
-        },
         ActionItem {
             title: qsTr("Up")
             imageSource: "asset:///images/ic_prev.png"
@@ -169,7 +174,19 @@ Page {
             onTriggered: page.pickUpload()
         },
         ActionItem {
+            title: qsTr("Refresh")
+            imageSource: "asset:///images/ic_refresh.png"
+            ActionBar.placement: ActionBarPlacement.OnBar
+            enabled: _mega.loggedIn && !_mega.busy
+            onTriggered: _mega.refresh()
+        },
+        MultiSelectActionItem {
+            multiSelectHandler: fileList.multiSelectHandler
+        },
+        ActionItem {
             title: qsTr("New folder")
+            imageSource: "asset:///images/ic_new_folder.png"
+            ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.loggedIn && _mega.canUpload && !_mega.busy
             onTriggered: {
                 folderPrompt.inputField.defaultText = "";
@@ -177,49 +194,25 @@ Page {
             }
         },
         ActionItem {
-            title: qsTr("Refresh")
-            imageSource: "asset:///images/ic_refresh.png"
-            ActionBar.placement: ActionBarPlacement.OnBar
-            enabled: _mega.loggedIn && !_mega.busy
-            onTriggered: _mega.refresh()
-        },
-        ActionItem {
             title: _mega.sortText
+            imageSource: "asset:///images/ic_sort.png"
+            ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.loggedIn
             onTriggered: _mega.nextSort()
         },
         ActionItem {
-            title: qsTr("Cancel transfer")
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: _mega.downloading
-            onTriggered: _mega.cancelDownload()
-        },
-        ActionItem {
             title: qsTr("Rubbish bin")
+            imageSource: "asset:///images/ic_bin.png"
             ActionBar.placement: ActionBarPlacement.InOverflow
-            enabled: _mega.loggedIn
+            enabled: _mega.loggedIn && !_mega.inRubbish
             onTriggered: _mega.showRubbish()
         },
         ActionItem {
-            title: "Dropbox"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: nav.openCloud("dropbox")
-        },
-        ActionItem {
-            title: "iCloud Drive"
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: nav.openCloud("icloud")
-        },
-        ActionItem {
             title: qsTr("Sign out")
+            imageSource: "asset:///images/ic_sign_out.png"
             ActionBar.placement: ActionBarPlacement.InOverflow
             enabled: _mega.loggedIn
-            onTriggered: _mega.logout()
-        },
-        ActionItem {
-            title: qsTr("Log")
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: nav.push(logPageDefinition.createObject())
+            onTriggered: signOutDialog.show()
         }
     ]
 
@@ -287,11 +280,11 @@ Page {
                 }
                 Button {
                     text: "Dropbox"
-                    onClicked: nav.openCloud("dropbox")
+                    onClicked: app.activeTab = dropboxTab
                 }
                 Button {
                     text: "iCloud Drive"
-                    onClicked: nav.openCloud("icloud")
+                    onClicked: app.activeTab = icloudTab
                 }
             }
         }
@@ -320,6 +313,29 @@ Page {
                 }
             }
         }
+        // Only while something is being moved.
+        Container {
+            visible: _mega.moveCount > 0
+            Label {
+                text: _mega.canMoveHere ? qsTr("Move %1 selected into “%2”?").arg(_mega.moveCount).arg(_mega.folderTitle)
+                                        : qsTr("Moving %1 selected: open the folder they should go to.").arg(_mega.moveCount)
+                multiline: true
+            }
+            Container {
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+                Button {
+                    text: qsTr("Move here")
+                    enabled: _mega.canMoveHere
+                    onClicked: _mega.moveHere()
+                }
+                Button {
+                    text: qsTr("Cancel")
+                    onClicked: _mega.cancelMove()
+                }
+            }
+        }
         Label {
             text: _mega.driveStatus
             visible: _mega.driveSyncing
@@ -331,6 +347,11 @@ Page {
             visible: _mega.downloadText != ""
             multiline: true
             textStyle.base: SystemDefaults.TextStyles.SubtitleText
+        }
+        Button {
+            text: qsTr("Cancel transfer")
+            visible: _mega.downloading
+            onClicked: _mega.cancelDownload()
         }
         Button {
             text: qsTr("Open the downloaded file")
@@ -361,57 +382,109 @@ Page {
                         status: ListItemData.gone ? "!" : "↑"
                     }
                 },
+                // Each kind of item has only the actions that work on it.
                 ListItemComponent {
-                    type: ""
+                    type: "folder"
+                    StandardListItem {
+                        id: folderItem
+                        title: ListItemData.title
+                        description: ListItemData.description
+                        status: (ListItemData.offline ? "★ " : "") + "›"
+                        contextActions: [
+                            ActionSet {
+                                title: ListItemData.title
+                                ActionItem {
+                                    title: ListItemData.offline ? qsTr("Not always available") : qsTr("Always available")
+                                    imageSource: "asset:///images/ic_star.png"
+                                    onTriggered: folderItem.ListItem.view.actOn(ListItemData.offline ? "online" : "offline", folderItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Move")
+                                    imageSource: "asset:///images/ic_move.png"
+                                    onTriggered: folderItem.ListItem.view.actOn("move", folderItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Rename")
+                                    imageSource: "asset:///images/ic_rename.png"
+                                    onTriggered: folderItem.ListItem.view.actOn("rename", folderItem.ListItem.indexPath)
+                                }
+                                DeleteActionItem {
+                                    title: qsTr("Move to Rubbish bin")
+                                    onTriggered: folderItem.ListItem.view.actOn("trash", folderItem.ListItem.indexPath)
+                                }
+                            }
+                        ]
+                    }
+                },
+                // A file in the Cloud Drive.
+                ListItemComponent {
+                    type: "file"
                     StandardListItem {
                         id: fileItem
                         title: ListItemData.title
                         description: ListItemData.description
-                        status: (ListItemData.offline ? "★ " : "") + (ListItemData.folder ? "›" : "")
+                        status: ListItemData.offline ? "★" : ""
                         contextActions: [
                             ActionSet {
                                 title: ListItemData.title
                                 ActionItem {
                                     title: qsTr("Download")
-                                    enabled: !ListItemData.folder
+                                    imageSource: "asset:///images/ic_download.png"
                                     onTriggered: fileItem.ListItem.view.actOn("download", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
-                                    title: qsTr("Move")
-                                    onTriggered: fileItem.ListItem.view.actOn("move", fileItem.ListItem.indexPath)
-                                }
-                                ActionItem {
-                                    title: qsTr("Copy public link")
-                                    enabled: !ListItemData.folder
-                                    onTriggered: fileItem.ListItem.view.actOn("link", fileItem.ListItem.indexPath)
-                                }
-                                ActionItem {
                                     title: qsTr("Share public link")
-                                    enabled: !ListItemData.folder
+                                    imageSource: "asset:///images/ic_share.png"
                                     onTriggered: fileItem.ListItem.view.actOn("share", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
-                                    title: qsTr("Rename")
-                                    enabled: !ListItemData.pending
-                                    onTriggered: fileItem.ListItem.view.actOn("rename", fileItem.ListItem.indexPath)
+                                    title: qsTr("Copy public link")
+                                    imageSource: "asset:///images/ic_link.png"
+                                    onTriggered: fileItem.ListItem.view.actOn("link", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
                                     title: qsTr("Turn public link off")
-                                    enabled: !ListItemData.folder
+                                    imageSource: "asset:///images/ic_link_off.png"
                                     onTriggered: fileItem.ListItem.view.actOn("unlink", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
                                     title: ListItemData.offline ? qsTr("Not always available") : qsTr("Always available")
+                                    imageSource: "asset:///images/ic_star.png"
                                     onTriggered: fileItem.ListItem.view.actOn(ListItemData.offline ? "online" : "offline", fileItem.ListItem.indexPath)
                                 }
                                 ActionItem {
-                                    title: qsTr("Restore")
-                                    enabled: _mega.inRubbish && !ListItemData.pending
-                                    onTriggered: fileItem.ListItem.view.actOn("restore", fileItem.ListItem.indexPath)
+                                    title: qsTr("Move")
+                                    imageSource: "asset:///images/ic_move.png"
+                                    onTriggered: fileItem.ListItem.view.actOn("move", fileItem.ListItem.indexPath)
+                                }
+                                ActionItem {
+                                    title: qsTr("Rename")
+                                    imageSource: "asset:///images/ic_rename.png"
+                                    onTriggered: fileItem.ListItem.view.actOn("rename", fileItem.ListItem.indexPath)
                                 }
                                 DeleteActionItem {
                                     title: qsTr("Move to Rubbish bin")
                                     onTriggered: fileItem.ListItem.view.actOn("trash", fileItem.ListItem.indexPath)
+                                }
+                            }
+                        ]
+                    }
+                },
+                // A file or folder in the Rubbish bin.
+                ListItemComponent {
+                    type: "binned"
+                    StandardListItem {
+                        id: binnedItem
+                        title: ListItemData.title
+                        description: ListItemData.description
+                        status: ListItemData.folder ? "›" : ""
+                        contextActions: [
+                            ActionSet {
+                                title: ListItemData.title
+                                ActionItem {
+                                    title: qsTr("Restore")
+                                    imageSource: "asset:///images/ic_restore.png"
+                                    onTriggered: binnedItem.ListItem.view.actOn("restore", binnedItem.ListItem.indexPath)
                                 }
                             }
                         ]
@@ -425,23 +498,30 @@ Page {
                 actions: [
                     ActionItem {
                         title: qsTr("Download")
+                        imageSource: "asset:///images/ic_download.png"
                         onTriggered: _mega.downloadMany(page.selectedHandles())
                     },
                     ActionItem {
                         title: qsTr("Move")
+                        imageSource: "asset:///images/ic_move.png"
+                        enabled: !_mega.inRubbish
                         onTriggered: _mega.startMove(page.selectedHandles())
                     },
                     ActionItem {
                         title: qsTr("Always available")
+                        imageSource: "asset:///images/ic_star.png"
+                        enabled: !_mega.inRubbish
                         onTriggered: _mega.setOffline(page.selectedHandles(), true)
                     },
                     ActionItem {
                         title: qsTr("Restore")
+                        imageSource: "asset:///images/ic_restore.png"
                         enabled: _mega.inRubbish
                         onTriggered: _mega.restoreItems(page.selectedHandles())
                     },
                     DeleteActionItem {
                         title: qsTr("Move to Rubbish bin")
+                        enabled: !_mega.inRubbish
                         onTriggered: page.confirmTrash(page.selectedHandles())
                     }
                 ]
@@ -451,7 +531,11 @@ Page {
                 fileList.multiSelectHandler.status = n > 0 ? qsTr("%1 selected").arg(n) : qsTr("Select items");
             }
             function itemType(data, indexPath) {
-                return data.pending ? "pending" : "";
+                if (data.pending)
+                    return "pending";
+                if (_mega.inRubbish)
+                    return "binned";
+                return data.folder ? "folder" : "file";
             }
             function actOn(what, indexPath) {
                 var h = [fileModel.data(indexPath).handle];
@@ -547,4 +631,28 @@ Page {
         page.fillList();
     }
 }
+        }
+    }
+
+    Tab {
+        id: dropboxTab
+        title: "Dropbox"
+        imageSource: "asset:///images/ic_cloud.png"
+        NavigationPane {
+            onPopTransitionEnded: app.closed(page)
+            CloudPage {
+            }
+        }
+    }
+
+    Tab {
+        id: icloudTab
+        title: "iCloud Drive"
+        imageSource: "asset:///images/ic_cloud.png"
+        NavigationPane {
+            onPopTransitionEnded: app.closed(page)
+            CloudPage {
+            }
+        }
+    }
 }

@@ -38,6 +38,8 @@ MegaClient::MegaClient(QObject *parent)
     , m_logSerial(-1)
     , m_tickCount(0)
 {
+    // "Move here" depends on the open folder.
+    connect(this, SIGNAL(folderChanged()), this, SIGNAL(moveChanged()));
     connect(&m_logTimer, SIGNAL(timeout()), this, SLOT(onLogTick()));
     m_logTimer.start(1000);
     megaLog(QString("CloudBerry %1 started").arg(QCoreApplication::applicationVersion()));
@@ -778,8 +780,7 @@ void MegaClient::startMove(const QVariantList &handles)
     for (int i = 0; i < handles.size(); ++i)
         if (m_index.contains(handles.at(i).toString()))
             m_moveSet << handles.at(i).toString();
-    if (!m_moveSet.isEmpty())
-        setStatus(tr("Open the target folder, then choose Move here in the ⋮ menu."));
+    setStatus(QString()); // the page itself says what to do next
     emit moveChanged();
 }
 
