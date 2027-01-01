@@ -39,13 +39,14 @@ jobs:
     env:
       BRANCH: gemini/issue-${{ github.event.issue.number }}
       BASE: ${{ github.event.repository.default_branch }}
-      GH_TOKEN: ${{ github.token }}
       AI_CHECK_IMAGE: bb10-check
       TOOLCHAIN: ghcr.io/xiazy/blackberry10-toolchain@sha256:60ce49510a37ed92368cca010bbaabf97b12d209b9fab179e8491b266bb2578f
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # The token is not kept in .git/config, so code run by the check cannot read it.
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -128,6 +129,13 @@ jobs:
           git config user.name  "aider-gemini[bot]"
           git config user.email "aider-gemini@users.noreply.github.com"
           git checkout -B "$BRANCH"
+          # Aider reads .env and .aider.conf.yml from the checkout (a model-written .env could
+          # make the next start run commands). Delete them before every start and use empty
+          # files outside the checkout. The build check runs model-written code: no keys there.
+          git config --global core.hooksPath /dev/null
+          printf '{}\n' > /tmp/aider-empty.yml; : > /tmp/aider-empty.env
+          printf '#!/usr/bin/env bash\nexec env -u GEMINI_API_KEY -u MISTRAL_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY -u OPENAI_API_KEY -u GH_TOKEN -u GITHUB_TOKEN bash .github/scripts/ai-check.sh "$@"\n' > /tmp/ai-check-nokeys.sh
+          safe_aider() { rm -f .env .aider.conf.yml; aider --config /tmp/aider-empty.yml --env-file /tmp/aider-empty.env "$@"; }
           {
             printf 'Implement GitHub issue #%s: %s\n\n%s\n\n' "$ISSUE_NUMBER" "$ISSUE_TITLE" "$ISSUE_BODY"
             printf 'Rules: follow .github/AI_CONVENTIONS.md and .github/copilot-instructions.md exactly.\n'
@@ -140,10 +148,10 @@ jobs:
                   --llm-history-file /tmp/llm-history.txt
                   --model-settings-file /tmp/model-settings.yml
                   --read .github/AI_CONVENTIONS.md --read .github/copilot-instructions.md
-                  --test-cmd "bash .github/scripts/ai-check.sh" --auto-test)
+                  --test-cmd "bash /tmp/ai-check-nokeys.sh" --auto-test)
           # Pick the main model once: the first Gemini model that answers, otherwise the
           # first free fallback model (when Google is overloaded or the quota is gone).
-          bash /tmp/aider-gemini.sh --dry-run > /tmp/pick.txt 2>&1 || true
+          rm -f .env .aider.conf.yml; bash /tmp/aider-gemini.sh --dry-run > /tmp/pick.txt 2>&1 || true
           cat /tmp/pick.txt
           main=$(sed -n 's/^Picked model: //p' /tmp/pick.txt)
           if [ -n "$force" ]; then
@@ -177,19 +185,20 @@ jobs:
             if [ -f "$f" ]; then files+=(--file "$f"); fi
           done < <(grep -oE '[A-Za-z0-9_./-]+\.(cpp|hpp|h|qml|ts|txt|md|yml|json|xml|py|sh)' <<< "$ISSUE_BODY" | sed 's#^\./##' | { grep -v '^\.github/bb10/' || true; } | sort -u | head -n 12)
           echo "Files in chat: ${files[*]:-none}"
-          aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/task.md || true
+          safe_aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/task.md || true
           # One more round if the check still fails after aider's own retries.
-          if ! bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then
+          if ! bash /tmp/ai-check-nokeys.sh > /tmp/check.txt 2>&1; then
             { printf 'The build check still fails. Fix these errors (output of bash .github/scripts/ai-check.sh):\n\n'
               cat /tmp/check.txt; } > /tmp/fix.md
-            aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/fix.md || true
+            safe_aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/fix.md || true
           fi
           # Safety net: commit edits aider wrote but did not commit itself.
           if [ -n "$(git status --porcelain)" ]; then
-            git add -A && git commit -q -m "aider: edits for #$ISSUE_NUMBER (committed by workflow)"
+            rm -f .env .aider.conf.yml; git add -A && git commit -q -m "aider: edits for #$ISSUE_NUMBER (committed by workflow)"
           fi
       - name: Final check, push and open or update the draft PR
         env:
+          GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
         run: |
@@ -203,10 +212,10 @@ jobs:
             fi
             exit 0
           fi
-          if bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then status="passed"; prefix=""
+          if env -u GH_TOKEN bash .github/scripts/ai-check.sh > /tmp/check.txt 2>&1; then status="passed"; prefix=""
           else status="FAILED"; prefix="[check failing] "; fi
           cat /tmp/check.txt
-          git push --force -u origin "$BRANCH"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push --force -u origin "$BRANCH"
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           { printf 'Draft by Aider + Gemini for #%s. Needs human review and a device test before merging.\n\n' "$ISSUE_NUMBER"
             printf 'Main model: `%s`\n\n' "$(cat /tmp/main-model.txt 2>/dev/null || echo unknown)"
