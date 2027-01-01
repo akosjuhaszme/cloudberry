@@ -13,6 +13,7 @@ class Feedback : public QObject
     Q_OBJECT
     Q_PROPERTY(QString address READ address CONSTANT)
     Q_PROPERTY(QString formUrl READ formUrl CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString system READ systemText CONSTANT)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
@@ -24,10 +25,12 @@ public:
     QString address() const { return m_address; }
     QString formUrl() const { return m_formUrl; }
     QString error() const { return m_error; }
+    QString version() const;
     QString systemText() const; // app version, phone model, OS version
 
+    // kind: "bug report", "idea" or "question". title and text may be empty.
     // log: newest line first; empty = the user did not ask for it. Private things in it are hidden.
-    Q_INVOKABLE void write(const QString &log);
+    Q_INVOKABLE void write(const QString &kind, const QString &title, const QString &text, const QString &log);
 
 signals:
     void errorChanged();
