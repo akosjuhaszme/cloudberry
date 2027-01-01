@@ -135,6 +135,8 @@ jobs:
           git config --global core.hooksPath /dev/null
           printf '{}\n' > /tmp/aider-empty.yml; : > /tmp/aider-empty.env
           printf '#!/usr/bin/env bash\nexec env -u GEMINI_API_KEY -u MISTRAL_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY -u OPENAI_API_KEY -u GH_TOKEN -u GITHUB_TOKEN bash .github/scripts/ai-check.sh "$@"\n' > /tmp/ai-check-nokeys.sh
+          # Model-written code (the build check) must not leave git settings for the final step.
+          cp .git/config /tmp/git-config.saved; cp ~/.gitconfig /tmp/gitconfig-global.saved
           safe_aider() { rm -f .env .aider.conf.yml; aider --config /tmp/aider-empty.yml --env-file /tmp/aider-empty.env "$@"; }
           {
             printf 'Implement GitHub issue #%s: %s\n\n%s\n\n' "$ISSUE_NUMBER" "$ISSUE_TITLE" "$ISSUE_BODY"
@@ -202,6 +204,8 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
         run: |
+          cp /tmp/git-config.saved .git/config; cp /tmp/gitconfig-global.saved ~/.gitconfig
+          rm -f .git/info/attributes
           if [ "$(git rev-list --count "origin/$BASE..HEAD")" = "0" ]; then
             echo "Aider made no changes."
             echo "::group::Raw model replies (last 200 lines)"; tail -n 200 /tmp/llm-history.txt || true; echo "::endgroup::"
