@@ -62,7 +62,7 @@ Most mistakes below pass the compiler and fail only on the phone.
 Topics lie next to this file, in `topics/` or in `.github/bb10/`: qml, cpp, network, background, packaging, system, media, design,
 security. Load the ones the task touches, not all. Something failed: `ERRORS.md`.
 
-(bb10-knowledge 0b2eac4)
+(bb10-knowledge ee2d25c)
 <!-- bb10-knowledge: end -->
 
 # This app
