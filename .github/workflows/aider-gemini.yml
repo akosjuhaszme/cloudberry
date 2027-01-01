@@ -168,10 +168,14 @@ jobs:
           common+=(--weak-model "$weak")
           # Put every existing repo file the issue names into the chat up front: otherwise
           # models often just answer "please add <file> to the chat" and edit nothing.
+          # Knowledge base topics (.github/bb10/) are read-only and do not count in the limit.
           files=()
           while IFS= read -r f; do
+            if [ -f "$f" ]; then files+=(--read "$f"); fi
+          done < <(grep -oE '\.github/bb10/[A-Za-z0-9_-]+\.md' <<< "$ISSUE_BODY" | sort -u | head -n 4)
+          while IFS= read -r f; do
             if [ -f "$f" ]; then files+=(--file "$f"); fi
-          done < <(grep -oE '[A-Za-z0-9_./-]+\.(cpp|hpp|h|qml|ts|txt|md|yml|json|xml|py|sh)' <<< "$ISSUE_BODY" | sed 's#^\./##' | sort -u | head -n 12)
+          done < <(grep -oE '[A-Za-z0-9_./-]+\.(cpp|hpp|h|qml|ts|txt|md|yml|json|xml|py|sh)' <<< "$ISSUE_BODY" | sed 's#^\./##' | { grep -v '^\.github/bb10/' || true; } | sort -u | head -n 12)
           echo "Files in chat: ${files[*]:-none}"
           aider "${common[@]}" --model "$main" "${files[@]}" --message-file /tmp/task.md || true
           # One more round if the check still fails after aider's own retries.
