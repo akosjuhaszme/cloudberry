@@ -20,21 +20,28 @@ Feedback::Feedback(const QString &address, const QString &formUrl, bool titles, 
 {
 }
 
+QString Feedback::version() const
+{
+    return QCoreApplication::applicationVersion();
+}
+
 QString Feedback::systemText() const
 {
     const bb::device::HardwareInfo hardware;
     const bb::platform::PlatformInfo platform;
     return QString("%1 %2, %3 (%4), OS %5")
-        .arg(QCoreApplication::applicationName(), QCoreApplication::applicationVersion(),
+        .arg(QCoreApplication::applicationName(), version(),
              hardware.modelName(), hardware.modelNumber(), platform.osVersion());
 }
 
-void Feedback::write(const QString &log)
+void Feedback::write(const QString &kind, const QString &title, const QString &text, const QString &log)
 {
     setError(QString());
-    QString body = tr("What happened, or what would you like?") + "\n\n\n"
-        + tr("What did you do just before, and what did you expect?") + "\n\n\n"
-        + "--\n" + systemText() + "\n";
+    QString body = text.trimmed();
+    if (body.isEmpty())
+        body = tr("What happened, or what would you like?") + "\n\n\n"
+            + tr("What did you do just before, and what did you expect?");
+    body += "\n\n\n--\n" + systemText() + "\n";
     if (!log.isEmpty()) {
         const QByteArray raw = log.toUtf8();
         const std::string clean = scrubLog(std::string(raw.constData(), size_t(raw.size())), m_titles);
@@ -45,8 +52,9 @@ void Feedback::write(const QString &log)
         }
         body += "\n" + tr("Log, newest line first. Delete anything you do not want to send:") + "\n" + part;
     }
-    const QString subject = QCoreApplication::applicationName() + " " + QCoreApplication::applicationVersion()
-        + ": " + tr("feedback");
+    QString subject = QCoreApplication::applicationName() + " " + version() + ", " + kind;
+    if (!title.trimmed().isEmpty())
+        subject += ": " + title.trimmed();
     const QByteArray uri = "mailto:" + QUrl::toPercentEncoding(m_address, "@+")
         + "?subject=" + QUrl::toPercentEncoding(subject)
         + "&body=" + QUrl::toPercentEncoding(body.replace("\n", "\r\n"));
